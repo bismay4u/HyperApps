@@ -12,6 +12,7 @@
   "license": "ISC",
   "description": "A small express based server to host small express + bootstrap based application generated using AI and hosted quickly.",
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
     "axios": "^1.13.2",
     "cheerio": "^1.1.2",
     "cors": "^2.8.5",

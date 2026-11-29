@@ -32,9 +32,12 @@ module.exports = function(app) {
     });
 
     app.get('/download/:fileId', (req, res) => {
-        const filePath = path.join(_CONFIG.OUTPUT_PATH, req.params.fileId);
+        // A plain file name only: "../" would read (and then delete) any file
+        const fileId = req.params.fileId;
+        const filePath = path.join(_CONFIG.OUTPUT_PATH, fileId);
 
-        if (!fs.existsSync(filePath)) {
+        if (fileId !== path.basename(fileId) || fileId.startsWith('.')
+                || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
             return res.status(404).json({ error: "sitemap not generated yet" });
         }
 

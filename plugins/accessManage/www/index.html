@@ -308,13 +308,14 @@ function renderTable() {
             <td class="text-muted small">${escHtml(p.group || 'General')}</td>
             <td>${roleBadges(p.roles)}</td>
             <td class="text-end">
+                ${p.locked ? '<span class="text-muted small"><i class="bi bi-lock-fill"></i> Locked to admin</span>' : `
                 <button class="btn btn-outline-dark btn-action me-1" onclick="openEditModal('${p.folder}')">
                     <i class="bi bi-pencil"></i> Edit
                 </button>
                 <button class="btn btn-outline-secondary btn-action" onclick="resetAccess('${p.folder}')"
                     ${p.overridden ? '' : 'disabled title="Already matches the default"'}>
                     <i class="bi bi-arrow-counterclockwise"></i>
-                </button>
+                </button>`}
             </td>
         </tr>
     `).join('');

@@ -3,12 +3,13 @@
 // Every plugin gets its own router, so one plugin can be loaded, replaced or
 // removed while the server keeps running.
 const Module = require('module');
-const jwt = require('jsonwebtoken');
 
 const FOLDER_PLUGINS = _CONFIG.PLUGIN_PATH;
 const PLUGIN_REPO = {};
 const LOADED = new Map();     // folder -> { router, hooks, signature }
 const SKIPPED_DIRS = ['www', 'node_modules'];
+// Files anyone may load from a restricted plugin; everything else needs a role
+const PUBLIC_ASSET = /\.(js|mjs|css|map|json|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot)$/i;
 const RELOAD_DELAY = 500;
 const BUSY_RETRY_DELAY = 5000;
 
@@ -65,6 +66,13 @@ function buildPlugin(folder) {
     const router = express.Router();
     let hooks = {};
 
+    // Setup plugins: the whole API is admin only, whatever the service itself checks
+    if(config.hidden) {
+        router.use('/api/'+folder, authMiddleware.required, (req, res, next) => {
+            if(!req.user.roles.includes('admin')) return res.status(403).json({ error: 'Admin access required' });
+            next();
+        });
+    }
     if(fs.existsSync(servicePath)) {
         // A service may return { dispose, busy } to take part in reloads
         const returned = require(servicePath)('/api/'+folder, router);
@@ -79,8 +87,8 @@ function buildPlugin(folder) {
         // getEffectiveRoles() so admin overrides apply without a restart, even
         // for plugins that ship with no "roles" in plugin.json.
         router.use('/'+folder, (req, res, next) => {
-            const isHtmlRequest = req.path === '/' || req.path === '' || req.path.endsWith('.html');
-            if(!isHtmlRequest) return next();
+            // An allow list, so spellings like index.HTML or index%2Ehtml stay protected
+            if(PUBLIC_ASSET.test(req.path)) return next();
 
             const effectiveRoles = getEffectiveRoles(folder, config.roles);
             if(!effectiveRoles || effectiveRoles.length === 0) return next();
@@ -92,15 +100,10 @@ function buildPlugin(folder) {
 
             if(!token) return res.redirect('/?error=unauthorized');
 
-            try {
-                const decoded = jwt.verify(token, process.env.JWT_SECRET || 'hyperapps-jwt-secret-change-in-production');
-                if(!hasRoleOverlap(decoded.roles, effectiveRoles)) {
-                    return res.redirect('/?error=forbidden');
-                }
-                next();
-            } catch(e) {
-                return res.redirect('/?error=unauthorized');
-            }
+            const user = resolveUser(token);
+            if(!user) return res.redirect('/?error=unauthorized');
+            if(!hasRoleOverlap(user.roles, effectiveRoles)) return res.redirect('/?error=forbidden');
+            next();
         });
         router.use('/'+folder, express.static(wwwPath));
     }

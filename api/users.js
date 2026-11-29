@@ -3,7 +3,31 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 
 const USERS_FILE = path.join(_CONFIG.ROOT_PATH, 'data/users.json');
-const JWT_SECRET = process.env.JWT_SECRET || 'hyperapps-jwt-secret-change-in-production';
+const SECRET_FILE = path.join(_CONFIG.ROOT_PATH, 'data/jwt.secret');
+const PUBLIC_DEFAULT_SECRET = 'hyperapps-jwt-secret-change-in-production';
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const loginFailures = new Map();   // "ip|username" -> { count, resetAt }
+
+// A secret that is missing, short or published in the source would let anyone
+// sign their own admin token, so a random one is generated and kept instead
+function loadSecret() {
+    const configured = (process.env.JWT_SECRET || '').trim();
+    if (configured.length >= 32 && configured !== PUBLIC_DEFAULT_SECRET) return configured;
+    if (configured) console.warn('JWT_SECRET is the public default or shorter than 32 characters. Ignoring it.');
+
+    fs.mkdirSync(path.dirname(SECRET_FILE), { recursive: true });
+    try {
+        fs.writeFileSync(SECRET_FILE, crypto.randomBytes(48).toString('hex'), { mode: 0o600, flag: 'wx' });
+    } catch(e) {
+        if (e.code !== 'EEXIST') throw e;
+    }
+    const secret = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+    if (secret.length < 32) throw new Error(`${SECRET_FILE} is invalid. Delete it and restart.`);
+    return secret;
+}
+
+const JWT_SECRET = loadSecret();
 const JWT_EXPIRES_IN = '24h';
 
 function hashPassword(password) {
@@ -48,9 +72,27 @@ function seedDefaultAdmin() {
     }
 }
 
+// Changes with the password, so changing it signs out older tokens
+function passwordVersion(user) {
+    return crypto.createHash('sha256').update(user.password).digest('hex').slice(0, 16);
+}
+
+// The token only says who someone is. Roles are read from the user record on
+// every request, so removing a user or a role takes effect immediately.
+global.resolveUser = function(token) {
+    try {
+        const claims = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+        const user = loadUsers().users.find(u => u.id === claims.id);
+        if (!user || claims.pv !== passwordVersion(user)) return null;
+        return { id: user.id, username: user.username, roles: user.roles || [] };
+    } catch(e) {
+        return null;
+    }
+};
+
 function signToken(user) {
     return jwt.sign(
-        { id: user.id, username: user.username, roles: user.roles },
+        { id: user.id, username: user.username, roles: user.roles, pv: passwordVersion(user) },
         JWT_SECRET,
         { expiresIn: JWT_EXPIRES_IN }
     );
@@ -63,15 +105,7 @@ global.authMiddleware = {
         const token = (authHeader && authHeader.startsWith('Bearer '))
             ? authHeader.slice(7)
             : req.query.token;
-        if (token) {
-            try {
-                req.user = jwt.verify(token, JWT_SECRET);
-            } catch(e) {
-                req.user = null;
-            }
-        } else {
-            req.user = null;
-        }
+        req.user = token ? resolveUser(token) : null;
         next();
     },
 
@@ -81,12 +115,9 @@ global.authMiddleware = {
             ? authHeader.slice(7)
             : req.query.token;
         if (!token) return res.status(401).json({ error: 'Unauthorized' });
-        try {
-            req.user = jwt.verify(token, JWT_SECRET);
-            next();
-        } catch(e) {
-            res.status(401).json({ error: 'Invalid or expired token' });
-        }
+        req.user = resolveUser(token);
+        if (!req.user) return res.status(401).json({ error: 'Invalid or expired token' });
+        next();
     }
 };
 
@@ -99,6 +130,11 @@ global.hasRoleOverlap = function(userRoles, requiredRoles) {
 module.exports = function(app) {
     seedDefaultAdmin();
 
+    const admin = loadUsers().users.find(u => u.username === 'admin');
+    if (admin && verifyPassword('admin123', admin.password)) {
+        console.warn('SECURITY: the "admin" user still has the default password. Change it in Setup > User Management.');
+    }
+
     // POST /auth/login
     app.post('/auth/login', (req, res) => {
         const { username, password } = req.body;
@@ -106,22 +142,34 @@ module.exports = function(app) {
             return res.status(400).json({ error: 'Username and password are required' });
         }
 
+        // Slow down password guessing
+        const now = Date.now();
+        loginFailures.forEach((v, k) => { if (v.resetAt <= now) loginFailures.delete(k); });
+        const key = `${req.ip}|${String(username).toLowerCase()}`;
+        const attempts = loginFailures.get(key) || { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+        if (attempts.count >= LOGIN_MAX_FAILURES) {
+            return res.status(429).json({ error: 'Too many failed attempts. Try again in 15 minutes.' });
+        }
+        const reject = () => {
+            attempts.count++;
+            loginFailures.set(key, attempts);
+            console.warn(`Failed login for "${String(username).slice(0, 64)}" from ${req.ip}`);
+            res.status(401).json({ error: 'Invalid credentials' });
+        };
+
         const data = loadUsers();
         const user = data.users.find(u => u.username === username);
-        if (!user) {
-            return res.status(401).json({ error: 'Invalid credentials' });
-        }
+        if (!user) return reject();
 
         let valid = false;
         try {
             valid = verifyPassword(password, user.password);
         } catch(e) {
-            return res.status(401).json({ error: 'Invalid credentials' });
+            return reject();
         }
 
-        if (!valid) {
-            return res.status(401).json({ error: 'Invalid credentials' });
-        }
+        if (!valid) return reject();
+        loginFailures.delete(key);
 
         const token = signToken(user);
         res.json({
@@ -190,6 +238,9 @@ module.exports = function(app) {
         if (idx === -1) return res.status(404).json({ error: 'User not found' });
 
         const { email, roles, password } = req.body;
+        if (data.users[idx].username === 'admin' && Array.isArray(roles) && !roles.includes('admin')) {
+            return res.status(400).json({ error: 'The admin user must keep the admin role' });
+        }
         if (email !== undefined) data.users[idx].email = email;
         if (Array.isArray(roles)) data.users[idx].roles = roles;
         if (password) data.users[idx].password = hashPassword(password);

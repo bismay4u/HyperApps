@@ -16,7 +16,11 @@ function savePluginAccess(data) {
 }
 
 // An explicit override (even an empty array, meaning "public") always wins over plugin.json's roles
+// Setup plugins (hidden: true) are the exception: they are always admin only.
+const isSetupPlugin = folder => Boolean(getPluginList()[folder]?.hidden);
+
 global.getEffectiveRoles = function(folder, defaultRoles) {
+    if (isSetupPlugin(folder)) return ['admin'];
     const overrides = loadPluginAccess().overrides;
     return overrides.hasOwnProperty(folder) ? overrides[folder] : (defaultRoles || []);
 };
@@ -41,8 +45,9 @@ module.exports = function(app) {
                 group: plugin.group || '',
                 hidden: !!plugin.hidden,
                 defaultRoles,
-                roles: overrides.hasOwnProperty(folder) ? overrides[folder] : defaultRoles,
-                overridden: overrides.hasOwnProperty(folder)
+                roles: getEffectiveRoles(folder, defaultRoles),
+                overridden: !isSetupPlugin(folder) && overrides.hasOwnProperty(folder),
+                locked: isSetupPlugin(folder)
             };
         });
         res.json(result);
@@ -56,6 +61,9 @@ module.exports = function(app) {
         const allPlugins = getPluginList();
         if (!allPlugins[req.params.folder]) {
             return res.status(404).json({ error: 'Plugin not found' });
+        }
+        if (isSetupPlugin(req.params.folder)) {
+            return res.status(400).json({ error: 'Setup apps are always admin only' });
         }
         const { roles } = req.body;
         if (!Array.isArray(roles)) {
