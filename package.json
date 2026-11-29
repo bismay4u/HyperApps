@@ -4,7 +4,7 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "clear;node --experimental-sqlite index.js",
+    "start": "clear;node runner.js",
     "projectAnalysis:migrate": "node --experimental-sqlite plugins/projectAnalysis/db/migrate.js",
     "projectAnalysis:reconcile": "node --experimental-sqlite plugins/projectAnalysis/db/reconcile.js"
   },
