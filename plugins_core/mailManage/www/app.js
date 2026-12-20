@@ -43,10 +43,10 @@ async function load() {
     const c = await request('GET', API + '/config');
     body.replaceChildren(...[...form(c), h('h3', null, 'Recently sent'), dataTable([
         { label: 'When', value: e => new Date(e.ts).toLocaleString() },
-        { label: 'From plugin', value: e => badge(e.plugin) },
+        { filter: true, label: 'From plugin', value: e => badge(e.plugin) },
         { label: 'To', value: e => e.to.join(', ') },
         { label: 'Subject', value: e => e.subject },
-        { label: 'Result', value: e => e.ok ? badge('Sent', 'ok') : h('span', { title: e.error }, badge('Failed', 'bad')) }
+        { filter: true, label: 'Result', value: e => e.ok ? badge('Sent', 'ok') : h('span', { title: e.error }, badge('Failed', 'bad')) }
     ], c.log, 'Nothing sent yet')].filter(Boolean));
 }
 

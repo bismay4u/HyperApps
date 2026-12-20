@@ -67,6 +67,10 @@ textarea { resize: vertical; }
 .btn.danger.solid { background: var(--bad); border-color: var(--bad); color: #fff; }
 .btn.small { padding: 5px 10px; font-size: .8rem; border-radius: 8px; }
 .table-wrap { overflow-x: auto; }
+.table-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.table-filters input, .table-filters select { width: auto; margin: 0; }
+.table-filters .grow { flex: 1 1 200px; }
+.empty[hidden] { display: none; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 12px 18px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); background: #fbfcfe; white-space: nowrap; }

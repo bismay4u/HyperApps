@@ -12,8 +12,14 @@ module.exports = function(basePath, app) {
 
     app.get(basePath + '/config', handle(() => {
         const config = settings.get();
-        const installed = Object.keys(getPluginList()).filter(folder => getPluginList()[folder].service);
-        return { ...config, plugins: [...new Set([...installed, ...Object.keys(config.profiles)])].sort() };
+        const loaded = getPluginList();
+        const installed = Object.keys(loaded).filter(folder => loaded[folder].service);
+        const core = Object.keys(loaded).filter(folder => loaded[folder].core);
+        const plugins = [...new Set([...installed, ...Object.keys(config.profiles)])].sort();
+        // A profile may outlive its plugin, so "kinds" also tells which are not loaded
+        const kinds = Object.fromEntries(plugins.map(folder =>
+            [folder, core.includes(folder) ? 'core' : loaded[folder] ? 'plugin' : 'missing']));
+        return { ...config, plugins, kinds };
     }));
 
     app.post(basePath + '/providers', handle(req => settings.saveProvider(req.body || {})));

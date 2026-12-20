@@ -20,7 +20,7 @@ const pages = {
             card('Most active users', barList(data.users.filter(total).slice(0, 8).map(u => ({ label: u.user, value: total(u) })))))),
     'Plugins': view => view.append(exportButton('plugins'), dataTable([
         { label: 'Plugin', value: p => identity(p.name.charAt(0).toUpperCase(), p.name, p.creator ? 'by ' + p.creator : '') },
-        { label: 'Type', value: p => badge(p.type, p.type === 'user' ? 'brand' : '') },
+        { filter: true, label: 'Type', value: p => badge(p.type, p.type === 'user' ? 'brand' : '') },
         { label: 'Users', value: p => list(p.users) },
         count('Pages', 'views'), count('API calls', 'calls'),
         { label: 'Edited by', value: p => list(p.editors) },

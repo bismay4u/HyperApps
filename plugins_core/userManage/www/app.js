@@ -1,6 +1,6 @@
 const root = document.getElementById('root');
 const panel = h('div');
-let users = [], apps = [], roles = [], tab = 'Users', search = '';
+let users = [], apps = [], roles = [], tab = 'Users';
 
 const ABOUT = {
     admin: 'Full control: Setup, users, plugins, AI, updates and every admin app.',
@@ -90,16 +90,12 @@ const removeRole = role => attempt(async () => {
 });
 
 function userList(view) {
-    const list = h('div');
-    const box = input(search, { type: 'search', placeholder: 'Search by name, email or role', oninput: e => { search = e.target.value; fill(); } });
-    const fill = () => list.replaceChildren(dataTable([
+    view.append(dataTable([
         { label: 'User', value: u => identity(u.username.charAt(0).toUpperCase(), u.username, u.email, true) },
-        { label: 'Roles', value: u => roleBadges(u.roles, 'No role') },
+        { filter: true, label: 'Roles', value: u => roleBadges(u.roles, 'No role') },
         { label: 'Created', value: u => newest(u.createdAt) },
         { label: '', end: true, value: u => button('Edit', () => edit(u), 'small') }
-    ], users.filter(u => `${u.username} ${u.email} ${u.roles.join(' ')}`.toLowerCase().includes(search.toLowerCase())), 'No matching users', edit));
-    view.append(h('div', { class: 'toolbar' }, h('div', { class: 'grow' }, box)), list);
-    fill();
+    ], users, 'No users yet', edit));
 }
 
 function accessControl(view) {

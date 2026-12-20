@@ -49,7 +49,7 @@ function providers(view, refresh) {
     if (config.keyStorageProblem) view.append(h('div', { class: 'notice' }, 'API keys typed here cannot be stored yet. ' + config.keyStorageProblem));
     view.append(toolbar(button('Add provider', () => edit(null), 'primary')), dataTable([
         { label: 'Provider', value: p => identity(p.name.charAt(0).toUpperCase(), p.name, p.id) },
-        { label: 'Type', value: p => badge(p.type) },
+        { filter: true, label: 'Type', value: p => badge(p.type) },
         { label: 'Key', value: p => badge(p.hasStoredKey ? 'Stored' : !p.ready ? 'Missing' : p.apiKeyEnv ? 'From ' + p.apiKeyEnv : 'Not needed', p.ready ? 'ok' : 'warn') },
         { label: '', end: true, value: p => button('Edit', () => edit(p), 'small') }
     ], config.providers, 'No providers yet', edit));
@@ -78,7 +78,7 @@ function models(view, refresh) {
     };
     view.append(toolbar(button('Add model', () => edit(null), 'primary')), dataTable([
         { label: 'Model', value: m => identity(m.label.charAt(0).toUpperCase(), m.label, m.id) },
-        { label: 'Provider', value: m => badge(m.provider) },
+        { filter: true, label: 'Provider', value: m => badge(m.provider) },
         { label: 'Input $/1M', num: true, value: m => String(m.input) },
         { label: 'Output $/1M', num: true, value: m => String(m.output) },
         { label: '', end: true, value: m => button('Edit', () => edit(m), 'small') }
@@ -160,7 +160,8 @@ function profiles(view, refresh) {
     };
     view.append(toolbar(button('New profile', () => edit(''), 'primary')), dataTable([
         { label: 'Plugin', value: n => identity(n.charAt(0).toUpperCase(), n) },
-        { label: 'AI', value: n => { const p = config.profiles[n];
+        { filter: true, label: 'Type', value: n => badge(...{ core: ['Core', 'brand'], plugin: ['Plugin'], missing: ['Not loaded', 'warn'] }[config.kinds[n]]) },
+        { filter: true, label: 'AI', value: n => { const p = config.profiles[n];
             return badge(!p ? 'No profile' : p.enabled ? 'Allowed' : 'Off', p?.enabled ? 'ok' : p ? 'warn' : ''); } },
         { label: 'Who', value: n => { const roles = config.profiles[n]?.roles;
             return roles?.length ? roleBadges(roles) : h('span', { class: 'muted' }, config.profiles[n] ? 'Everyone' : '—'); } },

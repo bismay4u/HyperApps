@@ -95,16 +95,53 @@ function pageHead(title, subtitle, ...actions) {
             window === window.top ? h('a', { class: 'btn', href: '/' }, icon('arrow-left'), 'Home') : null));
 }
 
-// Table inside a card. columns: [{ label, value, num, end }]
+// Table inside a card, with a search box. columns: [{ label, value, num, end, filter }]
+// "filter: true" adds a dropdown of the values found in that column.
+const tableFilters = {}; // kept per table, so a redraw after an edit does not reset them
 function dataTable(columns, rows, emptyText, onRow) {
     if (!rows.length) return h('div', { class: 'card' }, empty(emptyText || 'Nothing to show yet'));
     const cls = c => c.num ? 'num' : c.end ? 'end' : '';
-    return h('div', { class: 'card flush' }, h('div', { class: 'table-wrap' }, h('table', null,
-        h('thead', null, h('tr', null, columns.map(c => h('th', { class: cls(c) }, c.label)))),
-        h('tbody', null, rows.map(row => h('tr', {
+    const state = tableFilters[columns.map(c => c.label).join('|')] ||= { search: '', picked: {} };
+    const lines = rows.map(row => {
+        const cells = columns.map(c => h('td', { class: cls(c) }, c.value(row)));
+        const node = h('tr', {
             class: onRow ? 'clickable' : '',
             onclick: onRow ? e => { if (!e.target.closest('button, a, input')) onRow(row); } : null
-        }, columns.map(c => h('td', { class: cls(c) }, c.value(row)))))))));
+        }, cells);
+        // A cell with several badges (roles, say) holds several values
+        const values = cells.map(td => {
+            const badges = [...td.querySelectorAll('.badge')];
+            return (badges.length ? badges : [td]).map(n => n.textContent.trim());
+        });
+        // Columns without a label hold buttons, which are not searched
+        const text = values.filter((v, i) => columns[i].label).flat().join(' ').toLowerCase();
+        return { node, values, text };
+    });
+    const body = h('tbody'), none = empty('No matching rows', 'search'), count = h('span', { class: 'muted' });
+    const picks = columns.map((c, i) => {
+        if (!c.filter) return null;
+        const options = [...new Set(lines.flatMap(l => l.values[i]))].filter(v => v && v !== '—').sort();
+        if (!options.includes(state.picked[c.label])) delete state.picked[c.label];
+        return select([['', `${c.label}: all`], ...options], state.picked[c.label] || '', {
+            'aria-label': 'Filter by ' + c.label,
+            onchange: e => { state.picked[c.label] = e.target.value; apply(); }
+        });
+    });
+    const apply = () => {
+        const term = state.search.trim().toLowerCase();
+        const shown = lines.filter(l => l.text.includes(term) &&
+            columns.every((c, i) => !state.picked[c.label] || l.values[i].includes(state.picked[c.label])));
+        body.replaceChildren(...shown.map(l => l.node));
+        none.hidden = shown.length > 0;
+        count.textContent = shown.length === lines.length ? `${lines.length} rows` : `${shown.length} of ${lines.length} rows`;
+    };
+    const search = input(state.search, { type: 'search', class: 'grow', placeholder: 'Search', 'aria-label': 'Search this table',
+        oninput: e => { state.search = e.target.value; apply(); } });
+    apply();
+    return h('div', { class: 'card flush' }, h('div', { class: 'table-filters' }, search, picks, count),
+        h('div', { class: 'table-wrap' }, h('table', null,
+            h('thead', null, h('tr', null, columns.map(c => h('th', { class: cls(c) }, c.label)))), body)),
+        none);
 }
 
 const stats = list => h('div', { class: 'stats' }, list.map(([label, value, note]) =>

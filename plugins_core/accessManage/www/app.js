@@ -36,9 +36,9 @@ function draw() {
         h('button', { type: 'button', class: tab === name ? 'on' : '', onclick: () => { tab = name; draw(); } }, `${name} (${count(core)})`)));
     listing.replaceChildren(tabBar, dataTable([
         { label: 'App', value: a => identity(a.icon || '📦', a.name, a.folder) },
-        { label: 'Group', value: a => a.group || 'General' },
-        { label: 'Visible to', value: a => roleBadges(a.roles) },
-        { label: 'Setting', value: a => a.locked ? badge('Locked to admin', 'warn') : a.overridden ? badge('Custom', 'brand') : h('span', { class: 'muted' }, 'Default') },
+        { filter: true, label: 'Group', value: a => a.group || 'General' },
+        { filter: true, label: 'Visible to', value: a => roleBadges(a.roles) },
+        { filter: true, label: 'Setting', value: a => a.locked ? badge('Locked to admin', 'warn') : a.overridden ? badge('Custom', 'brand') : h('span', { class: 'muted' }, 'Default') },
         { label: '', end: true, value: a => a.locked ? h('span', { class: 'muted' }, icon('lock-fill'))
             : button('Edit access', () => edit(a), 'small') }
     ], apps.filter(a => a.core === (tab === 'Core')),
