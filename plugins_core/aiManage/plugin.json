@@ -1,0 +1,10 @@
+{
+    "name": "AI Manager",
+    "description": "AI keys, models, plugin profiles, limits and cost",
+    "icon": "🤖",
+    "color": "indigo",
+    "group": "Administration",
+    "author": "Bismay M.",
+    "roles": ["admin"],
+    "hidden": true
+}

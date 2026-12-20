@@ -1913,7 +1913,7 @@ function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'
     if (!TOKEN) { window.location.href = '/?error=unauthorized'; return; }
     try {
         const me = await fetch('/auth/me', { headers: ah() }).then(r => r.json());
-        if (!me.roles?.includes('admin')) throw new Error('Admin access required');
+        if (!me.roles?.some(r => r === 'admin' || r === 'developer')) throw new Error('Developer or admin access required');
         document.getElementById('sb-user').textContent = me.username;
         const session = readSession();
         await loadPlugins();

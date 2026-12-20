@@ -4,6 +4,8 @@ const jwt = require('jsonwebtoken');
 
 const USERS_FILE = path.join(_CONFIG.ROOT_PATH, 'data/users.json');
 const SECRET_FILE = path.join(_CONFIG.ROOT_PATH, 'data/jwt.secret');
+const ROLES_FILE = path.join(_CONFIG.ROOT_PATH, 'data/roles.json');
+const BUILTIN_ROLES = ['user', 'developer', 'admin'];
 const PUBLIC_DEFAULT_SECRET = 'hyperapps-jwt-secret-change-in-production';
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -54,6 +56,19 @@ function loadUsers() {
 
 function saveUsers(data) {
     fs.writeFileSync(USERS_FILE, JSON.stringify(data, null, 2));
+}
+
+function loadRoles() {
+    try { return JSON.parse(fs.readFileSync(ROLES_FILE, 'utf8')).roles; }
+    catch(e) {
+        if (e.code === 'ENOENT') return [];
+        throw e;
+    }
+}
+
+function saveRoles(roles) {
+    fs.mkdirSync(path.dirname(ROLES_FILE), { recursive: true });
+    fs.writeFileSync(ROLES_FILE, JSON.stringify({ roles }, null, 2));
 }
 
 function seedDefaultAdmin() {
@@ -189,6 +204,47 @@ module.exports = function(app) {
     // POST /auth/logout — token invalidation is client-side; server just confirms
     app.post('/auth/logout', (req, res) => {
         res.json({ message: 'Logged out successfully' });
+    });
+
+    const adminOnly = [authMiddleware.required, (req, res, next) =>
+        req.user.roles.includes('admin') ? next() : res.status(403).json({ error: 'Forbidden' })];
+
+    // Built-in roles, created ones, and any already given to a user
+    app.get('/roles', adminOnly, (req, res) => {
+        const created = loadRoles();
+        const names = [...new Set([...BUILTIN_ROLES, ...created.map(r => r.name), ...loadUsers().users.flatMap(u => u.roles || [])])];
+        res.json(names.map(name => ({
+            name,
+            description: created.find(r => r.name === name)?.description || '',
+            builtin: BUILTIN_ROLES.includes(name)
+        })));
+    });
+
+    app.post('/roles', adminOnly, (req, res) => {
+        const name = String(req.body.name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+        const description = String(req.body.description || '').trim().slice(0, 300);
+        if (!name) return res.status(400).json({ error: 'Give the role a name' });
+        const roles = loadRoles();
+        if (BUILTIN_ROLES.includes(name) || roles.some(r => r.name === name)) {
+            return res.status(409).json({ error: 'That role already exists' });
+        }
+        saveRoles([...roles, { name, description }]);
+        res.status(201).json({ name, description, builtin: false });
+    });
+
+    // Refused while an app is restricted to it: removing its only role would open the app to everyone
+    app.delete('/roles/:name', adminOnly, (req, res) => {
+        const { name } = req.params;
+        if (BUILTIN_ROLES.includes(name)) return res.status(400).json({ error: 'Built-in roles cannot be deleted' });
+        const apps = Object.entries(getPluginList())
+            .filter(([folder, plugin]) => getEffectiveRoles(folder, plugin.roles).includes(name))
+            .map(([folder, plugin]) => plugin.name || folder);
+        if (apps.length) return res.status(409).json({ error: `Change access of these apps first: ${apps.join(', ')}` });
+        const data = loadUsers();
+        data.users.forEach(u => { u.roles = (u.roles || []).filter(r => r !== name); });
+        saveUsers(data);
+        saveRoles(loadRoles().filter(r => r.name !== name));
+        res.json({ message: 'Role deleted' });
     });
 
     // GET /users — admin only

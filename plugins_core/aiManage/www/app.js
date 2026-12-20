@@ -1,0 +1,206 @@
+const API = '/api/aiManage';
+const root = document.getElementById('root');
+let config;
+
+// Draws a tab from fresh settings; "refresh" draws it again after a change
+const page = draw => async view => {
+    const refresh = async () => {
+        config = await request('GET', API + '/config');
+        view.replaceChildren();
+        draw(view, refresh);
+    };
+    await refresh();
+};
+
+// Delete button for the foot of a drawer
+const remove = (what, url, refresh) => ({ text: 'Delete', kind: 'danger', left: true, run: async () => {
+    if (!await ask(`Delete ${what}?`, 'This cannot be undone.', 'Delete', true)) return false;
+    await request('DELETE', url);
+    await refresh();
+} });
+const toolbar = (...items) => h('div', { class: 'toolbar' }, items);
+
+function providers(view, refresh) {
+    const edit = p => {
+        const f = {
+            id: input(p?.id, { readOnly: Boolean(p) }), name: input(p?.name),
+            type: select(config.providerTypes, p?.type || 'anthropic'),
+            baseUrl: input(p?.baseUrl, { placeholder: 'Default address' }),
+            apiKey: input('', { type: 'password', autocomplete: 'new-password', placeholder: p?.hasStoredKey ? 'Stored — leave empty to keep' : '' }),
+            apiKeyEnv: input(p?.apiKeyEnv, { placeholder: 'e.g. OPENAI_API_KEY' })
+        };
+        const clearKey = h('input', { type: 'checkbox' });
+        drawer({
+            title: p ? p.name : 'New provider', subtitle: 'Where AI requests are sent',
+            content: h('div', null, h('div', { class: 'fields' }, field('Id', f.id), field('Name', f.name),
+                field('Type (openai = any compatible API)', f.type), field('Address', f.baseUrl),
+                h('div', { class: 'wide' }, field('API key', f.apiKey)), h('div', { class: 'wide' }, field('…or read it from .env', f.apiKeyEnv))),
+                p?.hasStoredKey ? h('label', { class: 'check' }, clearKey, 'Remove the stored key') : null),
+            actions: [p ? remove(`provider ${p.id}`, `${API}/providers/${encodeURIComponent(p.id)}`, refresh) : null,
+                { text: 'Save provider', kind: 'primary', run: async () => {
+                    const values = Object.fromEntries(Object.entries(f).map(([k, n]) => [k, n.value.trim()]));
+                    await request('POST', API + '/providers', { ...values, clearKey: clearKey.checked });
+                    await refresh();
+                    toast('Provider saved');
+                } }].filter(Boolean)
+        });
+    };
+    if (config.keyStorageProblem) view.append(h('div', { class: 'notice' }, 'API keys typed here cannot be stored yet. ' + config.keyStorageProblem));
+    view.append(toolbar(button('Add provider', () => edit(null), 'primary')), dataTable([
+        { label: 'Provider', value: p => identity(p.name.charAt(0).toUpperCase(), p.name, p.id) },
+        { label: 'Type', value: p => badge(p.type) },
+        { label: 'Key', value: p => badge(p.hasStoredKey ? 'Stored' : !p.ready ? 'Missing' : p.apiKeyEnv ? 'From ' + p.apiKeyEnv : 'Not needed', p.ready ? 'ok' : 'warn') },
+        { label: '', end: true, value: p => button('Edit', () => edit(p), 'small') }
+    ], config.providers, 'No providers yet', edit));
+}
+
+function models(view, refresh) {
+    const edit = m => {
+        const price = v => input(v, { type: 'number', min: 0, step: 'any' });
+        const f = {
+            id: input(m?.id, { readOnly: Boolean(m) }), label: input(m?.label),
+            provider: select(config.providers.map(p => [p.id, p.name]), m?.provider),
+            model: input(m?.model, { placeholder: 'Name the provider uses' }),
+            input: price(m?.input), output: price(m?.output), cacheRead: price(m?.cacheRead), cacheWrite: price(m?.cacheWrite)
+        };
+        drawer({
+            title: m ? m.label : 'New model', subtitle: 'Prices are in USD per 1 million tokens',
+            content: h('div', { class: 'fields' }, field('Id', f.id), field('Label', f.label), field('Provider', f.provider), field('Model name', f.model),
+                field('Input price', f.input), field('Output price', f.output), field('Cache read price', f.cacheRead), field('Cache write price', f.cacheWrite)),
+            actions: [m ? remove(`model ${m.id}`, `${API}/models?id=${encodeURIComponent(m.id)}`, refresh) : null,
+                { text: 'Save model', kind: 'primary', run: async () => {
+                    await request('POST', API + '/models', Object.fromEntries(Object.entries(f).map(([k, n]) => [k, n.value.trim()])));
+                    await refresh();
+                    toast('Model saved');
+                } }].filter(Boolean)
+        });
+    };
+    view.append(toolbar(button('Add model', () => edit(null), 'primary')), dataTable([
+        { label: 'Model', value: m => identity(m.label.charAt(0).toUpperCase(), m.label, m.id) },
+        { label: 'Provider', value: m => badge(m.provider) },
+        { label: 'Input $/1M', num: true, value: m => String(m.input) },
+        { label: 'Output $/1M', num: true, value: m => String(m.output) },
+        { label: '', end: true, value: m => button('Edit', () => edit(m), 'small') }
+    ], config.models, 'No models yet', edit),
+    h('p', { class: 'muted' }, 'Costs in reports are estimates from these prices. Check them against your provider.'));
+}
+
+function profiles(view, refresh) {
+    const edit = plugin => {
+        const p = config.profiles[plugin] || { enabled: true, models: [], tasks: {}, limits: {} };
+        const exists = Boolean(config.profiles[plugin]);
+        const name = input(plugin, { readOnly: Boolean(plugin), list: 'plugin-names' });
+        const enabled = h('input', { type: 'checkbox', checked: p.enabled });
+        const boxes = config.models.map(m => ({ id: m.id, label: m.label, box: h('input', { type: 'checkbox', checked: p.models.includes(m.id) }) }));
+        const def = select(config.models.map(m => [m.id, m.label]), p.defaultModel);
+        const limit = key => input(p.limits[key], { type: 'number', min: 0, step: 'any', placeholder: 'No limit' });
+        const limits = {
+            monthlyCostUsd: limit('monthlyCostUsd'), monthlyTokens: limit('monthlyTokens'), dailyRequests: limit('dailyRequests'),
+            userDailyRequests: limit('userDailyRequests'), maxOutputTokens: limit('maxOutputTokens')
+        };
+        const taskRows = [], taskBox = h('div');
+        const addTask = (taskName = '', task = {}) => {
+            const row = {
+                name: input(taskName, { placeholder: 'e.g. summarise' }),
+                model: select([['', 'Default model'], ...config.models.map(m => [m.id, m.label])], task.model || ''),
+                maxTokens: input(task.maxTokens || '', { type: 'number', min: 0 }),
+                system: h('textarea', { rows: 4, value: task.system || '', placeholder: 'System prompt. {{name}} is filled in by the plugin.' })
+            };
+            const node = h('div', { class: 'card' }, h('div', { class: 'fields' }, field('Task name', row.name), field('Model', row.model),
+                field('Output limit (tokens)', row.maxTokens), h('div', { class: 'wide' }, field('Prompt', row.system))),
+                button('Remove task', () => { taskRows.splice(taskRows.indexOf(row), 1); node.remove(); }, 'small danger'));
+            taskRows.push(row);
+            taskBox.append(node);
+        };
+        Object.entries(p.tasks).forEach(([n, t]) => addTask(n, t));
+
+        const save = async () => {
+            const id = name.value.trim();
+            if (!id) throw new Error('Enter the plugin folder name');
+            await request('PUT', `${API}/profiles/${encodeURIComponent(id)}`, {
+                enabled: enabled.checked,
+                models: boxes.filter(b => b.box.checked).map(b => b.id),
+                defaultModel: def.value,
+                limits: Object.fromEntries(Object.entries(limits).map(([k, n]) => [k, n.value])),
+                tasks: Object.fromEntries(taskRows.filter(r => r.name.value.trim()).map(r =>
+                    [r.name.value.trim(), { model: r.model.value, maxTokens: r.maxTokens.value, system: r.system.value }]))
+            });
+            await refresh();
+            toast('Profile saved');
+        };
+
+        drawer({
+            title: plugin || 'New profile', subtitle: 'What this plugin may use AI for',
+            content: h('div', null,
+                h('datalist', { id: 'plugin-names' }, config.plugins.map(v => h('option', { value: v }))),
+                h('div', { class: 'fields' }, field('Plugin (folder name)', name), field('Default model', def)),
+                h('label', { class: 'check' }, enabled, 'AI is allowed for this plugin'),
+                h('h3', null, 'Allowed models'), boxes.map(b => h('label', { class: 'check' }, b.box, b.label)),
+                h('h3', null, 'Limits'), h('div', { class: 'fields' },
+                    field('Cost per month (USD)', limits.monthlyCostUsd), field('Tokens per month', limits.monthlyTokens),
+                    field('Requests per day', limits.dailyRequests), field('Requests per user per day', limits.userDailyRequests),
+                    field('Output tokens per request', limits.maxOutputTokens)),
+                h('h3', null, 'Tasks and prompts'), taskBox, button('Add task', () => addTask(), 'small')),
+            actions: [
+                exists ? remove(`the AI profile of ${plugin}`, `${API}/profiles/${encodeURIComponent(plugin)}`, refresh) : null,
+                exists ? { text: 'Test saved profile', run: async () => {
+                    const r = await request('POST', API + '/test', { plugin });
+                    toast(`${r.model} replied "${r.text.slice(0, 80)}" (${usd(r.cost)})`);
+                    return false;
+                } } : null,
+                { text: 'Save profile', kind: 'primary', run: save }
+            ].filter(Boolean)
+        });
+    };
+    view.append(toolbar(button('New profile', () => edit(''), 'primary')), dataTable([
+        { label: 'Plugin', value: n => identity(n.charAt(0).toUpperCase(), n) },
+        { label: 'AI', value: n => { const p = config.profiles[n];
+            return badge(!p ? 'No profile' : p.enabled ? 'Allowed' : 'Off', p?.enabled ? 'ok' : p ? 'warn' : ''); } },
+        { label: 'Default model', value: n => config.profiles[n]?.defaultModel || h('span', { class: 'muted' }, '—') },
+        { label: 'Monthly cap', value: n => config.profiles[n]?.limits.monthlyCostUsd ? usd(config.profiles[n].limits.monthlyCostUsd) : h('span', { class: 'muted' }, '—') },
+        { label: '', end: true, value: n => button(config.profiles[n] ? 'Edit' : 'Add profile', () => edit(n), 'small') }
+    ], config.plugins, 'No plugins use AI yet', edit));
+}
+
+async function usage(view) {
+    const from = input(daysAgo(29), { type: 'date' }), to = input(today(), { type: 'date' });
+    const by = select([['plugin', 'Plugin'], ['user', 'User'], ['model', 'Model'], ['task', 'Task'], ['day', 'Day']], 'plugin');
+    const out = h('div');
+    let entries = [], rows = [];
+    const draw = () => {
+        const groups = {}, daily = {};
+        entries.forEach(e => {
+            const day = e.ts.slice(0, 10);
+            daily[day] = (daily[day] || 0) + e.cost;
+            const key = (by.value === 'day' ? day : e[by.value]) || '—';
+            const g = groups[key] = groups[key] || { [by.value]: key, requests: 0, errors: 0, input: 0, output: 0, cached: 0, cost: 0 };
+            g.requests++;
+            g.errors += e.ok ? 0 : 1;
+            g.input += e.input + e.cacheWrite;
+            g.output += e.output;
+            g.cached += e.cacheRead;
+            g.cost += e.cost;
+        });
+        rows = Object.values(groups).sort(by.value === 'day' ? (a, b) => b.day.localeCompare(a.day) : (a, b) => b.cost - a.cost);
+        const sum = key => rows.reduce((t, r) => t + r[key], 0);
+        out.replaceChildren(
+            stats([['Estimated cost', usd(sum('cost'))], ['Requests', fmt(sum('requests'))],
+                ['Tokens', fmt(sum('input') + sum('output') + sum('cached'))], ['Errors', fmt(sum('errors'))]]),
+            h('div', { class: 'card' }, h('h2', null, 'Cost per day'), columnChart(dailySeries(from.value, to.value, daily), usd)),
+            dataTable([{ label: by.value, value: r => r[by.value] },
+                ...['requests', 'input', 'output', 'cached', 'errors'].map(k => ({ label: k, num: true, value: r => fmt(r[k]) })),
+                { label: 'cost', num: true, value: r => usd(r.cost) }], rows, 'No AI calls in this period'));
+    };
+    const load = () => attempt(async () => {
+        entries = await request('GET', `${API}/usage?from=${from.value}&to=${to.value}`);
+        draw();
+    });
+    from.onchange = to.onchange = load;
+    by.onchange = draw;
+    view.append(toolbar(field('From', from), field('To', to), field('Group by', by),
+        button('Export CSV', () => downloadCsv(`ai-usage-${from.value}-${to.value}.csv`, rows))), out);
+    await load();
+}
+
+root.append(pageHead('AI Manager', 'Providers, models, per-plugin profiles and what they cost.'));
+tabs(root, { 'Plugin profiles': page(profiles), 'Providers': page(providers), 'Models': page(models), 'Usage': usage });

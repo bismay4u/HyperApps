@@ -1,0 +1,10 @@
+{
+    "name": "Reports",
+    "description": "Who uses which plugin, and who builds them",
+    "icon": "📈",
+    "color": "teal",
+    "group": "System",
+    "author": "Bismay M.",
+    "roles": ["admin"],
+    "hidden": true
+}

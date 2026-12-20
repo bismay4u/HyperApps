@@ -1,0 +1,10 @@
+{
+    "name": "Email",
+    "description": "SMTP server for notifications, and what was sent",
+    "icon": "✉️",
+    "color": "blue",
+    "group": "Administration",
+    "author": "Bismay M.",
+    "roles": ["admin"],
+    "hidden": true
+}

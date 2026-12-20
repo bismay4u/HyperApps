@@ -25,6 +25,15 @@ global.getEffectiveRoles = function(folder, defaultRoles) {
     return overrides.hasOwnProperty(folder) ? overrides[folder] : (defaultRoles || []);
 };
 
+// Keeps an override with its plugin when the folder is renamed (or drops it when "to" is null)
+global.movePluginAccess = function(from, to) {
+    const data = loadPluginAccess();
+    if (!data.overrides.hasOwnProperty(from)) return;
+    if (to) data.overrides[to] = data.overrides[from];
+    delete data.overrides[from];
+    savePluginAccess(data);
+};
+
 module.exports = function(app) {
 
     // GET /plugin-access — admin only: every installed plugin with its default + effective roles
@@ -44,6 +53,7 @@ module.exports = function(app) {
                 color: plugin.color,
                 group: plugin.group || '',
                 hidden: !!plugin.hidden,
+                core: !!plugin.core,
                 defaultRoles,
                 roles: getEffectiveRoles(folder, defaultRoles),
                 overridden: !isSetupPlugin(folder) && overrides.hasOwnProperty(folder),

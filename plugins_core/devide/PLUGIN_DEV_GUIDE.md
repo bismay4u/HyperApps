@@ -25,6 +25,45 @@ System plugins (user, access, addon, log and update management, and Setup) live 
 
 ---
 
+## Using AI (AICore)
+
+Never call an AI provider directly, read API keys or add your own AI SDK. Use the `ai` object passed as the third argument of the service:
+
+```js
+module.exports = function(basePath, app, { ai }) {
+    app.post(basePath + '/summarise', authMiddleware.required, async (req, res) => {
+        try {
+            const { text } = await ai.generate({ user: req.user.username, task: 'summarise', prompt: req.body.text });
+            res.json({ text });
+        } catch (e) {
+            res.status(e.status || 502).json({ error: e.message });
+        }
+    });
+};
+```
+
+- `generate()` accepts `prompt` or `messages`, `system`, `task`, `vars` (fills `{{name}}` in prompts), `maxTokens`, `signal` and `schema` (a JSON schema; the parsed object is returned as `data`). It returns `{ text, data, model, usage, cost }`.
+- Models, keys, prompts and limits are set by an administrator in Setup > AI Manager. Until the plugin has a profile there, calls fail with a message saying so; show that message to the user. `ai.status()` returns `{ ready, problem, model }`.
+- Protect AI routes with `authMiddleware.required` and always pass `user`, so limits and reports are correct.
+
+---
+
+## Sending email
+
+Use the `mail` object from the same third argument; never add your own SMTP settings.
+
+```js
+module.exports = function(basePath, app, { mail }) {
+    // to addresses, or to HyperApps accounts by user name or role
+    await mail.send({ to: 'someone@example.com', subject: 'Report ready', text: '…' });
+    await mail.notify({ users: ['ravi'], roles: ['admin'], subject: '…', text: '…' });
+};
+```
+
+Both reject with a readable message when email is not set up (Setup > Email) or the hourly limit is reached. Never let an unauthenticated request choose the recipient or the content.
+
+---
+
 ## plugin.json Schema
 
 ```json

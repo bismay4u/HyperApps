@@ -1,0 +1,10 @@
+{
+    "name": "Plugin Manager",
+    "description": "Disable, rename, export and import plugins",
+    "icon": "📦",
+    "color": "blue",
+    "group": "Administration",
+    "author": "Bismay M.",
+    "roles": ["admin"],
+    "hidden": true
+}

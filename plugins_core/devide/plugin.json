@@ -6,5 +6,5 @@
     "group": "Developer Tools",
     "author": "Bismay M.",
     "aiagent": "Claude",
-    "roles": ["admin"]
+    "roles": ["admin", "developer"]
 }

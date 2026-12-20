@@ -2,17 +2,13 @@
 // nothing reaches disk until the developer applies it in the UI.
 const paths = require('./paths');
 
-const API_URL = 'https://api.anthropic.com/v1/messages';
 const RETRY_STATUSES = [429, 500, 502, 503, 529];
 const IDLE_TIMEOUT = 120000; // the AI service sends data or pings far more often than this
 const PROGRESS_INTERVAL = 400;
 
-const settings = () => ({
-    model: process.env.DEVIDE_AI_MODEL || 'claude-sonnet-5-5',
-    maxTokens: parseInt(process.env.DEVIDE_AI_MAX_TOKENS) || 64000,
-    // Large files take several steps, so very small limits are raised
-    maxRounds: Math.max(20, parseInt(process.env.DEVIDE_AI_MAX_ROUNDS) || 40)
-});
+// Model, key and limits come from the DevIDE profile in AI Manager.
+// Large files take several steps, so very small round limits are raised.
+const maxRounds = () => Math.max(20, parseInt(process.env.DEVIDE_AI_MAX_ROUNDS) || 40);
 
 const str = description => ({ type: 'string', description });
 const tool = (name, description, properties, required) =>
@@ -163,10 +159,10 @@ async function readBody(stream) {
     return body;
 }
 
-async function openStream(body, apiKey, signal, onStatus) {
+async function openStream(body, session, signal, onStatus) {
     for (let attempt = 0; ; attempt++) {
-        const response = await axios.post(API_URL, body, {
-            headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        const response = await axios.post(session.baseUrl + '/v1/messages', body, {
+            headers: { 'x-api-key': session.apiKey, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
             responseType: 'stream', signal, validateStatus: () => true, timeout: IDLE_TIMEOUT,
             maxBodyLength: Infinity, maxContentLength: Infinity
         });
@@ -186,8 +182,8 @@ async function openStream(body, apiKey, signal, onStatus) {
 
 // Rebuilds the full message from the event stream. A stream that ends early is
 // an error, so a partial reply is never mistaken for a complete one.
-async function streamMessage(body, apiKey, signal, emit) {
-    const stream = await openStream(body, apiKey, signal, text => emit({ type: 'status', text }));
+async function streamMessage(body, session, signal, emit, usage) {
+    const stream = await openStream(body, session, signal, text => emit({ type: 'status', text }));
     const blocks = [];
     let stopReason = null, finished = false, buffer = '', lastProgress = 0;
 
@@ -202,7 +198,11 @@ async function streamMessage(body, apiKey, signal, emit) {
 
     function handle(event) {
         if (event.type === 'error') throw new Error(event.error?.message || 'AI stream error');
-        if (event.type === 'content_block_start') {
+        if (event.type === 'message_start') {
+            const u = event.message.usage || {};
+            Object.assign(usage, { input: u.input_tokens || 0, output: u.output_tokens || 0,
+                cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 });
+        } else if (event.type === 'content_block_start') {
             blocks[event.index] = { ...event.content_block };
             if (event.content_block.type === 'tool_use') {
                 blocks[event.index].json = '';
@@ -218,7 +218,10 @@ async function streamMessage(body, apiKey, signal, emit) {
                 if (Date.now() - lastProgress > PROGRESS_INTERVAL) progress(block);
             } else if (delta.type === 'thinking_delta') block.thinking += delta.thinking;
             else if (delta.type === 'signature_delta') block.signature = delta.signature;
-        } else if (event.type === 'message_delta') stopReason = event.delta.stop_reason || stopReason;
+        } else if (event.type === 'message_delta') {
+            stopReason = event.delta.stop_reason || stopReason;
+            usage.output = event.usage?.output_tokens ?? usage.output;
+        }
         else if (event.type === 'message_stop') finished = true;
     }
 
@@ -244,8 +247,9 @@ async function streamMessage(body, apiKey, signal, emit) {
 }
 
 // ── Agent loop ────────────────────────────────────────────────────────────────
-async function runChat({ apiKey, system, messages, workspace, signal, emit }) {
-    const { model, maxTokens, maxRounds } = settings();
+async function runChat({ session, system, messages, workspace, signal, emit }) {
+    const { model, maxTokens } = session;
+    const rounds = maxRounds();
     const history = messages.map(m => ({ role: m.role, content: m.content }));
 
     // Text written in separate steps is kept apart in the reply
@@ -260,12 +264,25 @@ async function runChat({ apiKey, system, messages, workspace, signal, emit }) {
         emit(event);
     };
 
-    for (let round = 0; round < maxRounds; round++) {
+    for (let round = 0; round < rounds; round++) {
         emit({ type: 'step', step: round + 1 });
-        const { blocks, stopReason } = await streamMessage({
-            model, max_tokens: maxTokens, system, tools: TOOLS, messages: history,
-            cache_control: { type: 'ephemeral' }, stream: true
-        }, apiKey, signal, forward);
+        session.check();
+        const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+        const started = Date.now();
+        let reply, error;
+        try {
+            reply = await streamMessage({
+                model, max_tokens: maxTokens, system, tools: TOOLS, messages: history,
+                cache_control: { type: 'ephemeral' }, stream: true
+            }, session, signal, forward, usage);
+        } catch (e) {
+            error = e.message;
+            throw e;
+        } finally {
+            // Tokens are billed even when a reply is cut off, so always record them
+            session.record({ usage, ms: Date.now() - started, error });
+        }
+        const { blocks, stopReason } = reply;
 
         const truncated = stopReason === 'max_tokens';
         const toolCalls = [];
@@ -318,7 +335,7 @@ async function runChat({ apiKey, system, messages, workspace, signal, emit }) {
         if (stopReason === 'refusal') return 'The AI declined this request.';
         return null;
     }
-    return `Stopped after ${maxRounds} steps. Send "continue" to carry on from the proposed files.`;
+    return `Stopped after ${rounds} steps. Send "continue" to carry on from the proposed files.`;
 }
 
 module.exports = { runChat, createWorkspace };

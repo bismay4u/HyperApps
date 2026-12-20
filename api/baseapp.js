@@ -19,6 +19,18 @@ const BUSY_RETRY_DELAY = 5000;
 
 const isValidName = folder => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(folder);
 
+// Plugins an administrator switched off in Plugin Manager. Core plugins cannot be.
+const STATE_FILE = path.join(_CONFIG.ROOT_PATH, 'data/pluginState.json');
+function disabledList() {
+    try { return JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).disabled || []; } catch(e) { return []; }
+}
+function setSwitchedOff(folder, off) {
+    const disabled = disabledList().filter(name => name !== folder);
+    if(off) disabled.push(folder);
+    fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
+    fs.writeFileSync(STATE_FILE, JSON.stringify({ disabled }, null, 2));
+}
+
 const listFolder = root => fs.existsSync(root) ? fs.readdirSync(root) : [];
 
 // Name of the core plugin that owns "folder". Case-insensitive, because routes are.
@@ -31,6 +43,7 @@ const hasConfig = folder => fs.existsSync(path.join(pluginPath(folder), "plugin.
 function isDisabled(folder) {
     const core = coreName(folder);
     if(core && core !== folder) return true; //A differently cased copy of a core plugin
+    if(!core && disabledList().includes(folder)) return true;
     if(process.env.NODE_ENV === "production" && folder.endsWith("_dev")) return true; //Skip dev plugins in production
     if(process.env.NODE_ENV === "development" && folder.endsWith("_prod")) return true; //Skip production plugins in development
     return process.env.NODE_ENV === "production" && folder === "demo"; //Skip demo plugin in production
@@ -90,9 +103,23 @@ function buildPlugin(folder) {
             next();
         });
     }
+    // Usage counting for Setup > Reports: pages opened and API calls made
+    const track = type => (req, res, next) => {
+        if(type === 'view' && !(req.path === '/' || /\.html?$/i.test(req.path))) return next();
+        res.on('finish', () => {
+            if(res.statusCode >= 300 && res.statusCode !== 304) return; // not refused or redirected
+            const header = req.headers.authorization;
+            const token = header?.startsWith('Bearer ') ? header.slice(7) : req.query?.token;
+            Activity.record(folder, req.user?.username || (token && resolveUser(token)?.username), type);
+        });
+        next();
+    };
+    router.use('/api/'+folder, track('api'));
+    router.use('/'+folder, track('view'));
+
     if(fs.existsSync(servicePath)) {
         // A service may return { dispose, busy } to take part in reloads
-        const returned = require(servicePath)('/api/'+folder, router);
+        const returned = require(servicePath)('/api/'+folder, router, { ai: AICore.for(folder), mail: Mailer.for(folder) });
         if(returned && typeof returned.then === 'function') {
             returned.catch(err => console.error("ERROR IN PLUGIN SERVICE : ", folder, err));
         } else if(returned) {
@@ -173,7 +200,9 @@ function reloadPlugin(folder) {
         throw err;
     }
 
-    LOADED.set(folder, { router: next.router, hooks: next.hooks, signature });
+    const prefixes = [`/${folder}`, `/api/${folder}`].map(p => p.toLowerCase());
+    const owns = url => prefixes.some(p => url.toLowerCase() === p || url.toLowerCase().startsWith(p + '/'));
+    LOADED.set(folder, { folder, owns, router: next.router, hooks: next.hooks, signature });
     PLUGIN_REPO[folder] = next.info;
     disposePlugin(folder, current);
     return current ? 'reloaded' : 'loaded';
@@ -248,7 +277,14 @@ module.exports = function(app) {
             if(err) return next(err);
             const plugin = plugins[index++];
             if(!plugin) return next();
-            plugin.router(req, res, run);
+            plugin.router(req, res, failure => {
+                // A plugin's catch-all middleware must not fail requests meant for others
+                if(failure && failure !== 'router' && !plugin.owns(req.path)) {
+                    console.error(`Error in plugin "${plugin.folder}" on ${req.path} :`, failure);
+                    return run();
+                }
+                run(failure);
+            });
         };
         run();
     });
@@ -262,6 +298,7 @@ module.exports = function(app) {
 
 global.reloadPlugin = reloadPlugin;
 global.getCorePluginName = coreName;
+global.PluginState = { disabled: disabledList, set: setSwitchedOff };
 
 global.getPluginList = function() {
     return PLUGIN_REPO;

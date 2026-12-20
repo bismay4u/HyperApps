@@ -14,10 +14,22 @@ HyperApps redefines application platforms for the AI era. Where AI designs, asse
 
 # Plugin Folders
 
-- `plugins_core/` holds the system plugins (Setup, User Management, Access Manager, Addon Manager, Logs, Updates). They are committed to this repo and update with the platform.
+- `plugins_core/` holds the system plugins (Setup, User Management, Access Manager, Addon Manager, AI Manager, Plugin Manager, Reports, Logs, Updates, DevIDE). They are committed to this repo and update with the platform.
 - `plugins/` holds all other plugins. They are not committed; each can be its own git repository.
 
 A plugin in `plugins/` cannot take the name of a core plugin.
+
+# Keys and email
+
+API keys and the SMTP password entered in Setup are stored encrypted in `data/secrets.json`. The key that encrypts them is `HYPERAPPS_SECRET_KEY` in `.env` or, if that is not set, one kept in Redis (`REDIS_URL`). If it is lost, only the keys and password need to be entered again.
+
+Email notifications are set up in Setup > Email. Plugins receive `{ mail }` with their service.
+
+# AI (AICore)
+
+AI access goes through the platform (`api/aicore.js`). Add providers, models and a profile per plugin in Setup > AI Manager; a plugin without a profile cannot use AI. Settings and usage are stored in `data/ai/`, with API keys encrypted as described above. Keys can instead stay in `.env`.
+
+Plugins receive `{ ai }` as the third argument of `service.js`. See `plugins_core/devide/PLUGIN_DEV_GUIDE.md`.
 
 Thank you
 Bismay M

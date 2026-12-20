@@ -34,12 +34,17 @@ global.uploader = upload;
 console.log("\x1b[33m%s\x1b[0m","\nHyperApps Initialization Started\n");
 
 require("./api/commons.js")(appServer);
+require("./api/guard.js");
 
 const SERVER = require("./api/server.js")(appServer);
 
 // Auth/users must be loaded before baseapp and routes so middleware is globally available
 require("./api/users.js")(appServer);
 
+require("./api/secrets.js");
+require("./api/mailer.js");
+require("./api/activity.js");
+require("./api/aicore.js");
 require("./api/addons.js")(appServer);
 require("./api/pluginAccess.js")(appServer);
 
@@ -54,7 +59,12 @@ if(process.env.DEBUG===true || process.env.DEBUG==="true") {
     });
 }
 
-appServer.listen(process.env.PORT, () => {
+appServer.listen(process.env.PORT, error => {
+    if(error) {
+        console.error("HyperApps could not start :", error.message);
+        process.exit(1);
+    }
+    Guard.started();
 
     // Optional: fallback route
     appServer.get(/.*/, (req, res, next) => {

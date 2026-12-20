@@ -15,8 +15,8 @@ const largeJson = express.json({ type: BODY_TYPE, limit: '25mb' });
 
 // ── Admin guard middleware ────────────────────────────────────────────────────
 function adminOnly(req, res, next) {
-    if (!req.user || !req.user.roles.includes('admin')) {
-        return res.status(403).json({ error: 'Admin access required' });
+    if (!req.user || !req.user.roles.some(r => r === 'admin' || r === 'developer')) {
+        return res.status(403).json({ error: 'Developer or admin access required' });
     }
     next();
 }
@@ -125,7 +125,7 @@ function systemPrompt(currentPlugin, currentFile, drafts) {
     return prompt;
 }
 
-module.exports = function(basePath, app) {
+module.exports = function(basePath, app, context) {
 
     const guard = [authMiddleware.required, adminOnly];
     const guardBody = [authMiddleware.required, adminOnly, largeJson];
@@ -177,6 +177,7 @@ module.exports = function(basePath, app) {
         fs.mkdirSync(path.dirname(abs), { recursive: true });
         fs.writeFileSync(abs, content, 'utf8');
         const warning = await safeSnapshot(plugin, `Saved ${file}`, user);
+        Activity.record(plugin, user, 'edit');
         res.json({ saved: true, path: file, plugin, warning });
     }));
 
@@ -220,7 +221,7 @@ module.exports = function(basePath, app) {
 
         fs.mkdirSync(pluginDir, { recursive: true });
 
-        const config = { name, description: description || '', icon: icon || '🔌', color: color || 'blue', author: 'DevIDE' };
+        const config = { name, description: description || '', icon: icon || '🔌', color: color || 'blue', author: 'DevIDE', createdBy: req.user.username };
         if (roles && roles.length) config.roles = roles;
         fs.writeFileSync(path.join(pluginDir, 'plugin.json'), JSON.stringify(config, null, 4));
 
@@ -236,6 +237,7 @@ module.exports = function(basePath, app) {
             fs.writeFileSync(path.join(pluginDir, 'www', 'index.html'), html);
         }
 
+        Activity.record(folder, req.user.username, 'create');
         const warning = await safeSnapshot(folder, 'Plugin created', req.user.username);
         let loadError = null;
         try { reloadPlugin(folder); } catch(e) { loadError = e.message; }
@@ -367,13 +369,13 @@ module.exports = function(basePath, app) {
     // ── AI ────────────────────────────────────────────────────────────────────
     // Responds with one JSON event per line: step, text, progress, result, status, ping, then done
     app.post(basePath + '/ai/chat', guardBody, handle(async (req, res, body) => {
-        const apiKey = process.env.ANTHROPIC_API_KEY;
-        if (!apiKey) throw fail('ANTHROPIC_API_KEY is not set. Add it to .env and restart the server.', 503);
-
         const { messages, currentPlugin, currentFile } = body;
         if (!Array.isArray(messages) || !messages.length) throw fail('messages required');
         const drafts = Array.isArray(body.drafts) ? body.drafts : [];
-        const system = systemPrompt(currentPlugin, currentFile, drafts);
+        // Fails with a readable message when there is no profile, key or budget left
+        const session = context.ai.open({ user: req.user.username, task: 'chat' });
+        if (session.provider !== 'anthropic') throw fail('DevIDE needs a Claude model. Change its profile in AI Manager.', 503);
+        const system = systemPrompt(currentPlugin, currentFile, drafts) + (session.system ? '\n\n' + session.system : '');
         const workspace = ai.createWorkspace(currentPlugin, drafts);
 
         res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
@@ -386,7 +388,7 @@ module.exports = function(basePath, app) {
 
         let notice = null, error = null;
         try {
-            notice = await ai.runChat({ apiKey, system, messages, workspace, signal: controller.signal, emit });
+            notice = await ai.runChat({ session, system, messages, workspace, signal: controller.signal, emit });
         } catch(e) {
             if (!controller.signal.aborted) console.error('[devide] AI chat failed:', e.message);
             error = e.message;
@@ -400,6 +402,7 @@ module.exports = function(basePath, app) {
 
     // Restart server
     app.post(basePath + '/restart', guard, (req, res) => {
+        if (!req.user.roles.includes('admin')) return res.status(403).json({ error: 'Only an administrator can restart the server' });
         res.json({ message: 'Server is restarting…' });
         setTimeout(() => process.exit(0), 300);
     });
