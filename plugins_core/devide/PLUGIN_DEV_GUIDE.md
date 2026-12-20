@@ -48,6 +48,12 @@ module.exports = function(basePath, app, { ai }) {
 
 ---
 
+## Who is asking
+
+`req.hyperUser` is the signed-in HyperApps user name in your API routes, or `undefined`. Pass it to AI calls as `user`: a profile in AI Manager may allow only some roles. `ai.status({ user: req.hyperUser })` says whether that person may use AI, so you can hide AI buttons.
+
+---
+
 ## Sending email
 
 Use the `mail` object from the same third argument; never add your own SMTP settings.

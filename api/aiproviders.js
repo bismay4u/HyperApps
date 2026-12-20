@@ -3,7 +3,8 @@
 const DEFAULT_URLS = {
     anthropic: 'https://api.anthropic.com',
     openai: 'https://api.openai.com/v1',
-    ollama: 'http://localhost:11434'
+    ollama: 'http://localhost:11434',
+    logiksai: 'http://localhost:8888'
 };
 const TIMEOUT = 10 * 60 * 1000;
 // Models whose declined requests the API can pass to another model
@@ -51,7 +52,7 @@ async function post(url, body, headers, signal) {
     const response = await axios.post(url, body, { headers, signal, timeout: TIMEOUT, validateStatus: () => true });
     if (response.status >= 300) {
         const error = response.data?.error;
-        throw new Error(`AI request failed (${response.status}): ${error?.message || error || response.statusText}`);
+        throw new Error(`AI request failed (${response.status}): ${error?.message || error || response.data?.message || response.statusText}`);
     }
     return response.data;
 }
@@ -96,4 +97,37 @@ async function ollama({ provider, model, system, messages, maxTokens, schema, si
     };
 }
 
-module.exports = { adapters: { anthropic, openai, ollama }, baseUrl, DEFAULT_URLS };
+// LogiksAI Server, through its Chat Completions endpoint. "model" is a persona
+// code, or "persona/llm-model". The persona's prompt, knowledge and guardrails
+// apply. Text only; the server sets the output length itself.
+async function logiksai({ provider, apiKey, model, system, messages, schema, signal, onText, tools }) {
+    if (tools) throw new Error('This feature needs a Claude model');
+    const text = content => {
+        if (!Array.isArray(content)) return String(content);
+        if (content.some(part => part.type !== 'text')) throw new Error('LogiksAI accepts text only, not files or images');
+        return content.map(part => part.text).join('\n\n');
+    };
+    // There is no response_format, so the shape is asked for in words
+    const shape = schema ? `Reply with only a JSON value matching this JSON schema, with no other text:\n${JSON.stringify(schema)}` : '';
+    const instructions = [system, shape].filter(Boolean).join('\n\n');
+    const data = await post(baseUrl(provider) + '/chat/completions', {
+        model,
+        messages: withSystem(instructions, messages.map(m => ({ role: m.role, content: text(m.content) }))),
+        // Every plugin shares one key, so nothing may be remembered between calls
+        no_memory: true
+    }, { authorization: `Bearer ${apiKey}` }, signal);
+
+    if (instructions && data.x_logiksai?.ignored?.includes('system')) {
+        throw new Error('LogiksAI ignored the instructions. Turn on allow_system_in_request for the application there.');
+    }
+    const choice = data.choices?.[0];
+    if (onText && choice?.message?.content) onText(choice.message.content);
+    return {
+        text: choice?.message?.content || '',
+        model,
+        stopReason: choice?.finish_reason === 'length' ? 'max_tokens' : 'end_turn',
+        usage: { input: data.usage?.prompt_tokens || 0, output: data.usage?.completion_tokens || 0, cacheRead: 0, cacheWrite: 0 }
+    };
+}
+
+module.exports = { adapters: { anthropic, openai, ollama, logiksai }, baseUrl, DEFAULT_URLS };

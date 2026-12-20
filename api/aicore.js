@@ -15,6 +15,7 @@ const { adapters, baseUrl } = require('./aiproviders');
 const DIR = path.join(_CONFIG.ROOT_PATH, 'data/ai');
 const CONFIG_FILE = path.join(DIR, 'config.json');
 const PROVIDER_TYPES = Object.keys(adapters);
+const NEEDS_KEY = ['anthropic', 'logiksai'];
 const ID = /^[a-zA-Z0-9_.:\/-]{1,80}$/;
 const DEFAULT_MAX_TOKENS = 16000;
 const RESERVED = ['__proto__', 'constructor', 'prototype'];
@@ -70,7 +71,7 @@ const save = data => writeFile(CONFIG_FILE, data);
 // AI keys are taken out of the environment, so plugin code cannot simply read
 // them there. This makes going around AICore harder; it is not a sandbox.
 const captured = {};
-const KEY_VARIABLES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY'];
+const KEY_VARIABLES = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'OPENROUTER_API_KEY', 'LOGIKSAI_API_KEY'];
 function captureKeys() {
     let configured = [];
     try { configured = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')).providers.map(p => p.apiKeyEnv); } catch (e) {}
@@ -107,7 +108,7 @@ function publicConfig() {
         providers: data.providers.map(({ apiKey, ...p }) => ({
             ...p,
             hasStoredKey: Boolean(apiKey) || Secrets.has(secretName(p.id)),
-            ready: p.type !== 'anthropic' || Boolean(keyOf({ ...p, apiKey }))
+            ready: !NEEDS_KEY.includes(p.type) || Boolean(keyOf({ ...p, apiKey }))
         })),
         models: data.models,
         profiles: data.profiles
@@ -204,7 +205,10 @@ function saveProfile(plugin, input) {
     const limits = {};
     LIMITS.forEach(key => { const n = number(input.limits?.[key], key); if (n) limits[key] = n; });
 
-    data.profiles[plugin] = { enabled: input.enabled !== false, models, defaultModel, tasks, limits };
+    // Empty: everyone who can use the app
+    const roles = [...new Set((Array.isArray(input.roles) ? input.roles : []).map(String).filter(Boolean))];
+
+    data.profiles[plugin] = { enabled: input.enabled !== false, models, defaultModel, tasks, limits, roles };
     save(data);
 }
 
@@ -287,12 +291,28 @@ function checkLimits(plugin, user, limits) {
     }
 }
 
+// A profile may be limited to roles. Administrators are always allowed.
+function checkRoles(plugin, user, roles) {
+    if (!roles?.length) return;
+    let account;
+    try {
+        account = JSON.parse(fs.readFileSync(path.join(_CONFIG.ROOT_PATH, 'data/users.json'), 'utf8'))
+            .users.find(u => u.username === user);
+    } catch (e) {}
+    if (!account) throw fail(`Sign in to HyperApps to use AI in "${plugin}"`, 401);
+    if (!(account.roles || []).some(r => r === 'admin' || roles.includes(r))) {
+        throw fail(`Your role may not use AI in "${plugin}"`, 403);
+    }
+}
+
 // Picks the model, key and settings for one call, or says why there cannot be one
-function resolve({ plugin, user, task, model }) {
+function resolve({ plugin, user, task, model, anyUser }) {
     const data = config();
     const profile = own(data.profiles, plugin);
     if (!profile) throw fail(`No AI profile for "${plugin}". Add one in Setup > AI Manager.`, 503);
     if (!profile.enabled) throw fail(`AI is switched off for "${plugin}" in AI Manager`, 503);
+
+    if (!anyUser) checkRoles(plugin, user, profile.roles);
 
     const settings = (task && own(profile.tasks || {}, task)) || {};
     const wanted = model || settings.model || profile.defaultModel;
@@ -301,7 +321,7 @@ function resolve({ plugin, user, task, model }) {
     const provider = chosen && data.providers.find(p => p.id === chosen.provider);
     if (!provider) throw fail(`The model "${wanted}" is not set up in AI Manager`, 503);
     const apiKey = keyOf(provider);
-    if (!apiKey && provider.type === 'anthropic') {
+    if (!apiKey && NEEDS_KEY.includes(provider.type)) {
         throw fail(`No API key for ${provider.name}. Add it in AI Manager or .env${provider.apiKeyEnv ? ` (${provider.apiKeyEnv})` : ''}.`, 503);
     }
     checkLimits(plugin, user, profile.limits || {});
@@ -395,10 +415,10 @@ function open({ plugin, user = 'system', task, model }) {
     };
 }
 
-// Whether a plugin can use AI now, for its settings screen
-function status(plugin) {
+// Whether a plugin can use AI now. Give { user } to also ask whether that person may.
+function status(plugin, who) {
     try {
-        const target = resolve({ plugin, user: 'system' });
+        const target = resolve({ plugin, user: who ? who.user : 'system', anyUser: !who });
         return {
             ready: true, model: target.model.id, models: target.profile.models,
             provider: target.provider.type, name: target.model.model, baseUrl: baseUrl(target.provider)
@@ -416,7 +436,7 @@ global.AICore = {
     for: plugin => ({
         generate: request => generate({ ...request, plugin }),
         open: (request = {}) => open({ ...request, plugin }),
-        status: () => status(plugin)
+        status: who => status(plugin, who)
     }),
     settings: {
         get: publicConfig, saveProvider, removeProvider, saveModel, removeModel,

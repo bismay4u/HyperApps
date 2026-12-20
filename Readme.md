@@ -23,6 +23,10 @@ A plugin in `plugins/` cannot take the name of a core plugin.
 
 API keys and the SMTP password entered in Setup are stored encrypted in `data/secrets.json`. The key that encrypts them is `HYPERAPPS_SECRET_KEY` in `.env` or, if that is not set, one kept in Redis (`REDIS_URL`). If it is lost, only the keys and password need to be entered again.
 
+An AI profile can be limited to roles; those users must be signed in to HyperApps (administrators are always allowed).
+
+To use a LogiksAI Server, add a provider of type `logiksai` in AI Manager (server address and API key), then a model whose model name is a persona code or `persona/llm-model`. Use an ordinary key, not a global one, which needs a user token. It handles text only, and ignores output limits.
+
 Email notifications are set up in Setup > Email. Plugins receive `{ mail }` with their service.
 
 # AI (AICore)

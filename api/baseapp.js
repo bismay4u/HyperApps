@@ -103,14 +103,17 @@ function buildPlugin(folder) {
             next();
         });
     }
+    // For plugins and AICore: the HyperApps account behind a request, if signed in
+    router.use('/api/'+folder, (req, res, next) => {
+        req.hyperUser = req.user?.username || signedInUser(req);
+        next();
+    });
     // Usage counting for Setup > Reports: pages opened and API calls made
     const track = type => (req, res, next) => {
         if(type === 'view' && !(req.path === '/' || /\.html?$/i.test(req.path))) return next();
         res.on('finish', () => {
             if(res.statusCode >= 300 && res.statusCode !== 304) return; // not refused or redirected
-            const header = req.headers.authorization;
-            const token = header?.startsWith('Bearer ') ? header.slice(7) : req.query?.token;
-            Activity.record(folder, req.user?.username || (token && resolveUser(token)?.username), type);
+            Activity.record(folder, req.user?.username || signedInUser(req), type);
         });
         next();
     };

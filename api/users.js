@@ -136,6 +136,28 @@ global.authMiddleware = {
     }
 };
 
+// Who is using a plugin page. Plugin pages do not send the Authorization header,
+// so the token is also kept in a cookie. It only identifies (e.g. who may use
+// AI): routes that change accounts or settings still require the header.
+const COOKIE = 'hyperapps_user';
+
+const cookieToken = req => String(req.headers.cookie || '').split(';')
+    .map(c => c.trim()).find(c => c.startsWith(COOKIE + '='))?.slice(COOKIE.length + 1);
+
+const bearerToken = req => {
+    const header = req.headers.authorization;
+    return header && header.startsWith('Bearer ') ? header.slice(7) : null;
+};
+
+global.signedInUser = function(req) {
+    const token = bearerToken(req) || req.query?.token || cookieToken(req);
+    return (token && resolveUser(token)?.username) || undefined;
+};
+
+function setUserCookie(req, res, token) {
+    res.append('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? 86400 : 0}${req.secure ? '; Secure' : ''}`);
+}
+
 global.hasRoleOverlap = function(userRoles, requiredRoles) {
     if (!requiredRoles || requiredRoles.length === 0) return true;
     if (!userRoles || userRoles.length === 0) return false;
@@ -144,6 +166,17 @@ global.hasRoleOverlap = function(userRoles, requiredRoles) {
 
 module.exports = function(app) {
     seedDefaultAdmin();
+
+    app.use((req, res, next) => {
+        const token = bearerToken(req);
+        if (token && token !== cookieToken(req) && resolveUser(token)) setUserCookie(req, res, token);
+        next();
+    });
+
+    app.post('/auth/logout', (req, res) => {
+        setUserCookie(req, res, '');
+        res.json({ ok: true });
+    });
 
     const admin = loadUsers().users.find(u => u.username === 'admin');
     if (admin && verifyPassword('admin123', admin.password)) {
@@ -187,6 +220,7 @@ module.exports = function(app) {
         loginFailures.delete(key);
 
         const token = signToken(user);
+        setUserCookie(req, res, token);
         res.json({
             token,
             user: { id: user.id, username: user.username, email: user.email, roles: user.roles }
@@ -240,6 +274,9 @@ module.exports = function(app) {
             .filter(([folder, plugin]) => getEffectiveRoles(folder, plugin.roles).includes(name))
             .map(([folder, plugin]) => plugin.name || folder);
         if (apps.length) return res.status(409).json({ error: `Change access of these apps first: ${apps.join(', ')}` });
+        const profiles = Object.entries(AICore.settings.get().profiles)
+            .filter(([, p]) => (p.roles || []).includes(name)).map(([plugin]) => plugin);
+        if (profiles.length) return res.status(409).json({ error: `Change these AI profiles first: ${profiles.join(', ')}` });
         const data = loadUsers();
         data.users.forEach(u => { u.roles = (u.roles || []).filter(r => r !== name); });
         saveUsers(data);

@@ -52,7 +52,7 @@ function files(dir, prefix = '') {
 }
 
 // Server code that reads AI keys or calls a provider itself, going around AICore
-const DIRECT_AI = /process\.env\.(ANTHROPIC|OPENAI|GEMINI|OPENROUTER)_|api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis|sk-ant-[A-Za-z0-9_-]{20}/;
+const DIRECT_AI = /process\.env\.(ANTHROPIC|OPENAI|GEMINI|OPENROUTER|LOGIKSAI)_|api\.anthropic\.com|api\.openai\.com|generativelanguage\.googleapis|sk-ant-[A-Za-z0-9_-]{20}/;
 const usesOwnAI = (dir, list) => list.some(f => /\.[cm]?js$/.test(f.path) && !f.path.startsWith('www/') && !f.path.startsWith('_')
     && f.size < 1024 * 1024 && DIRECT_AI.test(fs.readFileSync(path.join(dir, f.path), 'utf8')));
 

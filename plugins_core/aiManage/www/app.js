@@ -1,11 +1,12 @@
 const API = '/api/aiManage';
 const root = document.getElementById('root');
-let config;
+let config, knownRoles = [];
 
 // Draws a tab from fresh settings; "refresh" draws it again after a change
 const page = draw => async view => {
     const refresh = async () => {
         config = await request('GET', API + '/config');
+        knownRoles = (await request('GET', '/roles')).map(r => r.name);
         view.replaceChildren();
         draw(view, refresh);
     };
@@ -33,7 +34,7 @@ function providers(view, refresh) {
         drawer({
             title: p ? p.name : 'New provider', subtitle: 'Where AI requests are sent',
             content: h('div', null, h('div', { class: 'fields' }, field('Id', f.id), field('Name', f.name),
-                field('Type (openai = any compatible API)', f.type), field('Address', f.baseUrl),
+                field('Type (openai = any compatible API)', f.type), field('Address (for logiksai, the server root)', f.baseUrl),
                 h('div', { class: 'wide' }, field('API key', f.apiKey)), h('div', { class: 'wide' }, field('…or read it from .env', f.apiKeyEnv))),
                 p?.hasStoredKey ? h('label', { class: 'check' }, clearKey, 'Remove the stored key') : null),
             actions: [p ? remove(`provider ${p.id}`, `${API}/providers/${encodeURIComponent(p.id)}`, refresh) : null,
@@ -98,6 +99,7 @@ function profiles(view, refresh) {
             monthlyCostUsd: limit('monthlyCostUsd'), monthlyTokens: limit('monthlyTokens'), dailyRequests: limit('dailyRequests'),
             userDailyRequests: limit('userDailyRequests'), maxOutputTokens: limit('maxOutputTokens')
         };
+        const access = rolePicker(p.roles || [], knownRoles);
         const taskRows = [], taskBox = h('div');
         const addTask = (taskName = '', task = {}) => {
             const row = {
@@ -119,6 +121,7 @@ function profiles(view, refresh) {
             if (!id) throw new Error('Enter the plugin folder name');
             await request('PUT', `${API}/profiles/${encodeURIComponent(id)}`, {
                 enabled: enabled.checked,
+                roles: access.get(),
                 models: boxes.filter(b => b.box.checked).map(b => b.id),
                 defaultModel: def.value,
                 limits: Object.fromEntries(Object.entries(limits).map(([k, n]) => [k, n.value])),
@@ -135,6 +138,9 @@ function profiles(view, refresh) {
                 h('datalist', { id: 'plugin-names' }, config.plugins.map(v => h('option', { value: v }))),
                 h('div', { class: 'fields' }, field('Plugin (folder name)', name), field('Default model', def)),
                 h('label', { class: 'check' }, enabled, 'AI is allowed for this plugin'),
+                h('h3', null, 'Access roles'),
+                h('p', { class: 'muted' }, 'Choose none to let everyone who can open the app use its AI. With roles chosen, the person must be signed in to HyperApps with one of them; administrators are always allowed.'),
+                access.node,
                 h('h3', null, 'Allowed models'), boxes.map(b => h('label', { class: 'check' }, b.box, b.label)),
                 h('h3', null, 'Limits'), h('div', { class: 'fields' },
                     field('Cost per month (USD)', limits.monthlyCostUsd), field('Tokens per month', limits.monthlyTokens),
@@ -156,6 +162,8 @@ function profiles(view, refresh) {
         { label: 'Plugin', value: n => identity(n.charAt(0).toUpperCase(), n) },
         { label: 'AI', value: n => { const p = config.profiles[n];
             return badge(!p ? 'No profile' : p.enabled ? 'Allowed' : 'Off', p?.enabled ? 'ok' : p ? 'warn' : ''); } },
+        { label: 'Who', value: n => { const roles = config.profiles[n]?.roles;
+            return roles?.length ? roleBadges(roles) : h('span', { class: 'muted' }, config.profiles[n] ? 'Everyone' : '—'); } },
         { label: 'Default model', value: n => config.profiles[n]?.defaultModel || h('span', { class: 'muted' }, '—') },
         { label: 'Monthly cap', value: n => config.profiles[n]?.limits.monthlyCostUsd ? usd(config.profiles[n].limits.monthlyCostUsd) : h('span', { class: 'muted' }, '—') },
         { label: '', end: true, value: n => button(config.profiles[n] ? 'Edit' : 'Add profile', () => edit(n), 'small') }

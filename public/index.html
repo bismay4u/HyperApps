@@ -247,6 +247,7 @@
         }
 
         async function logout() {
+            await fetch('/auth/logout', { method: 'POST' }).catch(() => {});
             clearSession();
             updateNavState();
             loadGrid();
