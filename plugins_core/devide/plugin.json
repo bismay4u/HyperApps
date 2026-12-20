@@ -1,0 +1,10 @@
+{
+    "name": "DevIDE",
+    "description": "AI-powered plugin creator and code editor for HyperApps",
+    "icon": "🗂️",
+    "color": "red",
+    "group": "Developer Tools",
+    "author": "Bismay M.",
+    "aiagent": "Claude",
+    "roles": ["admin"]
+}

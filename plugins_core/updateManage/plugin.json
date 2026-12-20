@@ -1,0 +1,10 @@
+{
+    "name": "Updates",
+    "description": "Pull the latest code from Git and restart the server",
+    "icon": "🔄",
+    "color": "blue",
+    "group": "System",
+    "author": "Bismay M.",
+    "roles": ["admin"],
+    "hidden": true
+}

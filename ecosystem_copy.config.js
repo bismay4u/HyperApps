@@ -3,7 +3,7 @@ module.exports = {
     name: 'HyperApps',
     script: 'index.js',
     instances : '1',
-    watch: ["plugins/*"],
+    watch: ["plugins/*", "plugins_core/*"],
     exec_mode : "cluster",
     max_memory_restart: '1G',
     autorestart: true,

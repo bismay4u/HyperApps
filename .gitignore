@@ -51,7 +51,7 @@ out-tsc/
 dist/
 build/
 zold/
-demo/
+/demo/
 ecosystem.config.js
 temp/
 tmp/
@@ -59,3 +59,4 @@ output/
 data/
 logs/
 notes.txt
+.DS_Store

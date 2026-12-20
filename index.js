@@ -21,7 +21,8 @@ const _CONFIG = global._CONFIG = {};
 
 _CONFIG.START_TIME = moment().format();
 _CONFIG.ROOT_PATH  = __dirname;
-_CONFIG.PLUGIN_PATH = __dirname + "/plugins/";
+_CONFIG.PLUGIN_PATH = __dirname + "/plugins/";            // installed/local plugins, not in the repo
+_CONFIG.PLUGIN_CORE_PATH = __dirname + "/plugins_core/";  // system plugins, versioned with the platform
 _CONFIG.OUTPUT_PATH = __dirname + "/output/";
 _CONFIG.TEMP_PATH = __dirname + "/temp/";
 _CONFIG.CACHE_PATH = __dirname + "/cache/";

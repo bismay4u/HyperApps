@@ -2,9 +2,13 @@
 //
 // Every plugin gets its own router, so one plugin can be loaded, replaced or
 // removed while the server keeps running.
+//
+// Plugins come from two folders: plugins_core/ (system plugins, committed to the
+// repo) and plugins/ (everything else). A core name cannot be overridden.
 const Module = require('module');
 
 const FOLDER_PLUGINS = _CONFIG.PLUGIN_PATH;
+const FOLDER_CORE = _CONFIG.PLUGIN_CORE_PATH;
 const PLUGIN_REPO = {};
 const LOADED = new Map();     // folder -> { router, hooks, signature }
 const SKIPPED_DIRS = ['www', 'node_modules'];
@@ -15,7 +19,18 @@ const BUSY_RETRY_DELAY = 5000;
 
 const isValidName = folder => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(folder);
 
+const listFolder = root => fs.existsSync(root) ? fs.readdirSync(root) : [];
+
+// Name of the core plugin that owns "folder". Case-insensitive, because routes are.
+const coreName = folder => listFolder(FOLDER_CORE).find(name => name.toLowerCase() === folder.toLowerCase());
+
+const pluginPath = folder => path.join(coreName(folder) === folder ? FOLDER_CORE : FOLDER_PLUGINS, folder);
+
+const hasConfig = folder => fs.existsSync(path.join(pluginPath(folder), "plugin.json"));
+
 function isDisabled(folder) {
+    const core = coreName(folder);
+    if(core && core !== folder) return true; //A differently cased copy of a core plugin
     if(process.env.NODE_ENV === "production" && folder.endsWith("_dev")) return true; //Skip dev plugins in production
     if(process.env.NODE_ENV === "development" && folder.endsWith("_prod")) return true; //Skip production plugins in development
     return process.env.NODE_ENV === "production" && folder === "demo"; //Skip demo plugin in production
@@ -37,18 +52,20 @@ function codeSignature(folder) {
             }
         }
     };
-    try { walk(path.join(FOLDER_PLUGINS, folder), 0); } catch(e) { return ''; }
+    try { walk(pluginPath(folder), 0); } catch(e) { return ''; }
     return parts.sort().join('|');
 }
 
 // Forget a plugin's modules so the next require() reads them from disk again.
 // Returns what was removed, so a failed reload can put it back.
 function purgeModules(folder) {
-    let root;
-    try { root = fs.realpathSync(path.join(FOLDER_PLUGINS, folder)) + path.sep; } catch(e) { return {}; }
+    // Both locations, so nothing stays cached when a plugin changes folders
+    const roots = [FOLDER_CORE, FOLDER_PLUGINS].flatMap(base => {
+        try { return [fs.realpathSync(path.join(base, folder)) + path.sep]; } catch(e) { return []; }
+    });
     const removed = {};
     Object.keys(require.cache)
-        .filter(file => file.startsWith(root) && !file.includes(`${path.sep}node_modules${path.sep}`))
+        .filter(file => roots.some(root => file.startsWith(root)) && !file.includes(`${path.sep}node_modules${path.sep}`))
         .forEach(file => {
             removed[file] = require.cache[file];
             delete require.cache[file];
@@ -59,7 +76,7 @@ function purgeModules(folder) {
 }
 
 function buildPlugin(folder) {
-    const pluginDir = path.join(FOLDER_PLUGINS, folder);
+    const pluginDir = pluginPath(folder);
     const servicePath = path.join(pluginDir, "service.js");
     const wwwPath = path.join(pluginDir, "www") + path.sep;
     const config = JSON.parse(fs.readFileSync(path.join(pluginDir, "plugin.json"), 'utf8'));
@@ -111,6 +128,7 @@ function buildPlugin(folder) {
     const info = {
         ...config,
         url: '/'+folder,
+        core: coreName(folder) === folder,
         www: fs.existsSync(wwwPath) ? wwwPath : null,
         service: fs.existsSync(servicePath) ? servicePath : null,
     };
@@ -134,7 +152,7 @@ function reloadPlugin(folder) {
         throw err;
     }
 
-    if(isDisabled(folder) || !fs.existsSync(path.join(FOLDER_PLUGINS, folder, "plugin.json"))) {
+    if(isDisabled(folder) || !hasConfig(folder)) {
         if(!current) throw new Error(`Plugin "${folder}" cannot be loaded: no plugin.json, or disabled in this environment`);
         disposePlugin(folder, current);
         purgeModules(folder);
@@ -171,8 +189,7 @@ function watchPlugins() {
             timers.delete(folder);
             const signature = codeSignature(folder);
             const current = LOADED.get(folder);
-            const hasConfig = fs.existsSync(path.join(FOLDER_PLUGINS, folder, "plugin.json"));
-            if(current ? current.signature === signature : (!hasConfig || isDisabled(folder))) return;
+            if(current ? current.signature === signature : (!hasConfig(folder) || isDisabled(folder))) return;
 
             try {
                 console.log(`Plugin "${folder}" ${reloadPlugin(folder)}`);
@@ -184,12 +201,14 @@ function watchPlugins() {
     }
 
     try {
-        fs.watch(FOLDER_PLUGINS, { recursive: true }, (event, filename) => {
-            if(!filename) return;
-            const folder = filename.split(path.sep)[0];
-            if(folder.startsWith('.') || !isValidName(folder)) return;
-            schedule(folder, RELOAD_DELAY);
-        }).on('error', err => console.error("Plugin watcher stopped : ", err.message));
+        [FOLDER_CORE, FOLDER_PLUGINS].filter(root => fs.existsSync(root)).forEach(root => {
+            fs.watch(root, { recursive: true }, (event, filename) => {
+                if(!filename) return;
+                const folder = filename.split(path.sep)[0];
+                if(folder.startsWith('.') || !isValidName(folder)) return;
+                schedule(folder, RELOAD_DELAY);
+            }).on('error', err => console.error("Plugin watcher stopped : ", err.message));
+        });
         console.log("Watching plugins for changes");
     } catch(err) {
         console.error("Plugin auto reload is unavailable : ", err.message);
@@ -198,11 +217,19 @@ function watchPlugins() {
 
 module.exports = function(app) {
 
-    fs.readdirSync(FOLDER_PLUGINS).forEach(folder => {
+    // Core first, so their routes are matched first
+    const core = listFolder(FOLDER_CORE);
+    listFolder(FOLDER_PLUGINS).forEach(folder => {
+        if(coreName(folder) && fs.existsSync(path.join(FOLDER_PLUGINS, folder, "plugin.json"))) {
+            console.warn(`Ignoring plugins/${folder}: "${coreName(folder)}" is a core plugin`);
+        }
+    });
+
+    [...core, ...listFolder(FOLDER_PLUGINS).filter(folder => !coreName(folder))].forEach(folder => {
         if(folder.substring(0,1) === ".") return; //Skip hidden files/folders
         if(isDisabled(folder)) return;
 
-        if(!fs.existsSync(path.join(FOLDER_PLUGINS, folder, "plugin.json"))) {
+        if(!hasConfig(folder)) {
             console.error("ERROR IN LOADING PLUGIN CONFIG (Not Found) : ", folder);
             return;
         }
@@ -234,6 +261,7 @@ module.exports = function(app) {
 }
 
 global.reloadPlugin = reloadPlugin;
+global.getCorePluginName = coreName;
 
 global.getPluginList = function() {
     return PLUGIN_REPO;

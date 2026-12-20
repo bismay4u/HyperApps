@@ -1,0 +1,10 @@
+{
+    "name": "Logs",
+    "description": "Live and historical server logs",
+    "icon": "📜",
+    "color": "slate",
+    "group": "System",
+    "author": "Bismay M.",
+    "roles": ["admin"],
+    "hidden": true
+}

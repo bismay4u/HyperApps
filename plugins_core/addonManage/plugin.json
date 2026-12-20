@@ -1,0 +1,10 @@
+{
+    "name": "Addon Manager",
+    "description": "Manage addon link cards and who can see them",
+    "icon": "🧩",
+    "color": "teal",
+    "group": "Administration",
+    "author": "Bismay M.",
+    "roles": ["admin"],
+    "hidden": true
+}

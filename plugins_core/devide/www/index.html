@@ -1,0 +1,1927 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DevIDE</title>
+    <script>
+        // Applied before the page paints, so there is no flash of the other theme
+        try { if (localStorage.getItem('devide_theme') === 'light') document.documentElement.dataset.bsTheme = 'light'; } catch(e) {}
+    </script>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.2/font/bootstrap-icons.css">
+    <style>
+        :root { color-scheme: dark; --on-accent: #1e1e2e; --base: #1e1e2e; --mantle: #181825; --crust: #11111b; --surface0: #313244; --surface1: #45475a; --overlay: #7f849c; --muted: #6c7086; --text: #cdd6f4; --subtext: #bac2de; --subtext2: #a6adc8; --accent: #cba6f7; --blue: #89b4fa; --sky: #74c7ec; --green: #a6e3a1; --yellow: #f9e2af; --red: #f38ba8; --sep: #7c6c9a; }
+        :root[data-bs-theme="light"] { color-scheme: light; --on-accent: #ffffff; --base: #ffffff; --mantle: #eff1f5; --crust: #f6f7f9; --surface0: #e0e3ea; --surface1: #ccd0da; --overlay: #9ca0b0; --muted: #6c6f85; --text: #303446; --subtext: #41455a; --subtext2: #51556d; --accent: #7a2fd8; --blue: #1a5fd6; --sky: #17839a; --green: #2b7a1c; --yellow: #9a5b00; --red: #c40f37; --sep: #d9c4f7; }
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html, body { height: 100%; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--base); color: var(--text); }
+
+        /* ── Top bar ── */
+        #topbar {
+            height: 48px; min-height: 48px;
+            background: var(--mantle);
+            border-bottom: 1px solid var(--surface0);
+            display: flex; align-items: center; gap: 10px;
+            padding: 0 12px;
+            z-index: 10;
+        }
+        #topbar .brand { font-weight: 700; font-size: .9rem; color: var(--accent); white-space: nowrap; display:flex; align-items:center; gap:6px; }
+        #plugin-select {
+            background: var(--surface0); color: var(--text); border: 1px solid var(--surface1);
+            border-radius: 6px; padding: 4px 10px; font-size: .85rem; max-width: 200px;
+        }
+        #topbar .file-path { font-size: .8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+        #topbar .actions { display: flex; gap: 6px; margin-left: auto; }
+        .tbtn {
+            background: var(--surface0); border: 1px solid var(--surface1); color: var(--text);
+            border-radius: 6px; padding: 4px 12px; font-size: .8rem; cursor: pointer;
+            display: flex; align-items: center; gap: 4px; white-space: nowrap;
+            transition: background .15s;
+        }
+        .tbtn:hover { background: var(--surface1); }
+        .tbtn[hidden], #btn-close-file[hidden] { display: none; }
+        a.tbtn { text-decoration: none; }
+        a.tbtn:hover { color: var(--text); }
+        .tbtn.disabled { opacity: .45; cursor: default; }
+        .tbtn.active { background: var(--overlay); border-color: var(--overlay); }
+        .tbtn.primary { background: var(--blue); color: var(--on-accent); border-color: var(--blue); font-weight: 600; }
+        .tbtn.primary:hover { background: var(--sky); }
+        .tbtn.danger { background: var(--red); color: var(--on-accent); border-color: var(--red); }
+
+        /* ── Layout ── */
+        #layout {
+            display: flex;
+            height: calc(100vh - 48px);
+            overflow: hidden;
+        }
+
+        /* ── File tree ── */
+        #sidebar {
+            width: 190px; min-width: 160px; max-width: 50vw;
+            background: var(--mantle);
+            border-right: 1px solid var(--surface0);
+            display: flex; flex-direction: column;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+        #file-tree {
+            flex: 1; overflow-y: auto; padding: 2px 0;
+        }
+        .tree-item {
+            display: flex; align-items: center; gap: 4px;
+            padding: 1px 6px 1px 0;
+            font-size: .76rem; line-height: 1.35rem; white-space: nowrap; cursor: pointer;
+            color: var(--subtext);
+            user-select: none;
+            transition: background .1s;
+        }
+        .tree-item:hover { background: var(--surface0); }
+        .tree-item.active { background: var(--surface1); color: var(--accent); }
+        .tree-item .bi { font-size: .72rem; flex-shrink: 0; }
+        .tree-dir { color: var(--blue); }
+        .tree-item .bi-chevron-down, .tree-item .bi-chevron-right, .tree-spacer { width: .72rem; font-size: .62rem; }
+        .tree-spacer { display: inline-block; flex-shrink: 0; }
+        .tree-indent { padding-left: 8px; }
+        .tree-new-file {
+            padding: 2px 8px; font-size: .74rem; color: var(--green);
+            cursor: pointer; display: flex; align-items: center; gap: 4px;
+        }
+        .tree-new-file:hover { color: var(--accent); }
+
+        .resizer {
+            width: 5px; flex-shrink: 0; margin: 0 -2px; z-index: 5;
+            cursor: col-resize; touch-action: none; outline: none;
+        }
+        .resizer:hover, .resizer:focus-visible, .resizer.dragging { background: var(--accent); }
+        .resizer[hidden] { display: none; }
+        body.resizing { cursor: col-resize; user-select: none; }
+
+        /* ── Sidebar tabs & Git panel ── */
+        #sidebar.git { width: 240px; }
+        .side-tab { flex: 1; background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 4px 0; cursor: pointer; }
+        .side-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+        #sidebar-tabs { display: flex; border-bottom: 1px solid var(--surface0); }
+        .badge-count { background: var(--yellow); color: var(--on-accent); border-radius: 8px; padding: 0 4px; font-size: .6rem; margin-left: 3px; }
+        .badge-count:empty { display: none; }
+        #git-panel { flex: 1; overflow-y: auto; font-size: .74rem; line-height: 1.35rem; }
+        #git-panel[hidden], #file-tree[hidden] { display: none; }
+        .git-info { padding: 1px 8px; font-size: .68rem; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; }
+        .git-section { border-top: 1px solid var(--surface0); padding: 2px 0; }
+        .git-title { padding: 0 8px; font-size: .65rem; font-weight: 700; text-transform: uppercase; color: var(--subtext2); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+        .git-row { display: flex; align-items: center; gap: 4px; padding: 0 8px; cursor: pointer; }
+        .git-row input { margin: 0; width: 11px; height: 11px; flex-shrink: 0; }
+        .git-row:hover { background: var(--surface0); }
+        .git-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .git-row.child { padding-left: 18px; }
+        .git-sub { color: var(--muted); font-size: .65rem; flex-shrink: 0; white-space: nowrap; }
+        .st { font-weight: 700; width: 10px; flex-shrink: 0; }
+        .st-M { color: var(--yellow); } .st-A, .st-U { color: var(--green); } .st-D, .st-C { color: var(--red); }
+        .mini { background: none; border: none; color: var(--blue); cursor: pointer; padding: 0 2px; font-size: .68rem; }
+        .mini.on { color: var(--accent); text-decoration: underline; }
+        .mini[hidden] { display: none; }
+        #commit-msg { display: block; width: calc(100% - 16px); margin: 3px 8px; background: var(--surface0); color: var(--text); border: 1px solid var(--surface1); border-radius: 4px; padding: 2px 6px; resize: vertical; font-size: .74rem; }
+        #commit-btn { margin: 0 8px; width: calc(100% - 16px); justify-content: center; padding: 1px 8px; font-size: .72rem; border-radius: 4px; }
+        .git-empty { padding: 0 8px; color: var(--muted); }
+
+        /* ── Diff view ── */
+        #diff-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+        #diff-view[hidden] { display: none; }
+        #diff-header { display: flex; align-items: center; gap: 8px; padding: 4px 12px; background: var(--mantle); border-bottom: 1px solid var(--surface0); font-size: .78rem; }
+        #diff-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #diff-editor { flex: 1; min-height: 0; }
+
+        /* ── AI chat history ── */
+        #ai-history { flex: 1; overflow-y: auto; font-size: .78rem; padding: 4px 0; }
+        #ai-history[hidden], #ai-messages[hidden] { display: none; }
+        .chat-row { display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer; }
+        .chat-row:hover { background: var(--surface0); }
+        .chat-row.active { background: var(--surface1); }
+        .chat-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .chat-meta { color: var(--overlay); font-size: .68rem; }
+        #ai-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #ai-header .tbtn { padding: 2px 8px; font-size: .75rem; }
+
+        /* ── AI proposals ── */
+        .proposal { border: 1px solid var(--surface1); border-radius: 6px; padding: 6px 8px; margin-top: 6px; }
+        .proposal .name { font-family: monospace; word-break: break-all; }
+        .proposal .row-actions { display: flex; gap: 6px; align-items: center; margin-top: 4px; flex-wrap: wrap; }
+        .msg .proposal .apply-btn, .msg .apply-all { margin-top: 0; }
+        .msg .apply-all { margin-top: 8px; }
+        .msg .apply-btn:disabled { opacity: .5; cursor: default; }
+        .msg .body { white-space: pre-wrap; word-break: break-word; }
+        .msg .note { margin-top: 6px; color: var(--yellow); }
+        .msg .note.error { color: var(--red); }
+        .msg .note.ok { color: var(--green); }
+        .activity { margin-top: 8px; border-top: 1px solid var(--surface0); padding-top: 6px; }
+        .activity-now { display: flex; align-items: flex-start; gap: 8px; color: var(--text); }
+        .activity-now .spinner-border { flex-shrink: 0; margin-top: 3px; color: var(--accent); }
+        .activity-now .what { flex: 1; min-width: 0; word-break: break-word; }
+        .activity-now .clock { color: var(--overlay); font-variant-numeric: tabular-nums; }
+        .activity-hint { color: var(--overlay); font-size: .72rem; margin-top: 2px; }
+        .activity-hint.warn { color: var(--yellow); }
+        .steps { color: var(--subtext2); font-size: .74rem; margin-top: 4px; }
+        .steps .step { word-break: break-word; }
+        .steps .step::before { content: '✓ '; color: var(--green); }
+        .steps .step.failed::before { content: '✗ '; color: var(--red); }
+        .msg details { margin-top: 6px; font-size: .74rem; color: var(--overlay); cursor: pointer; }
+
+        /* ── Editor + AI area ── */
+        #editor-area {
+            flex: 1; display: flex; overflow: hidden;
+        }
+        #editor-wrap { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-height: 0; }
+        #monaco { flex: 1; min-height: 0; }
+        #monaco[hidden] { display: none; }
+
+        /* ── AI Panel ── */
+        #ai-panel {
+            width: 400px; min-width: 280px; max-width: 50vw; flex-shrink: 0;
+            background: var(--mantle);
+            border-left: 1px solid var(--surface0);
+            display: none; flex-direction: column;
+        }
+        #ai-panel.open { display: flex; }
+        #ai-header {
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--surface0);
+            font-size: .8rem; color: var(--accent); font-weight: 700;
+            display: flex; align-items: center; justify-content: space-between; gap: 6px;
+        }
+        #ai-messages {
+            flex: 1; overflow-y: auto;
+            padding: 12px;
+            display: flex; flex-direction: column; gap: 12px;
+        }
+        .msg { border-radius: 8px; padding: 10px 12px; font-size: .83rem; line-height: 1.6; }
+        .msg.user { background: var(--surface0); align-self: flex-end; max-width: 85%; color: var(--text); }
+        .msg.assistant { background: var(--base); border: 1px solid var(--surface0); align-self: flex-start; max-width: 95%; }
+        .msg pre { background: var(--crust); border-radius: 6px; padding: 8px 10px; overflow-x: auto; margin: 6px 0 0; font-size: .78rem; }
+        .msg code { font-family: 'Cascadia Code', 'Fira Code', monospace; }
+        .msg .apply-btn {
+            margin-top: 6px; font-size: .75rem;
+            background: var(--green); color: var(--on-accent); border: none;
+            border-radius: 4px; padding: 3px 10px; cursor: pointer; font-weight: 600;
+        }
+        .msg .apply-btn:hover { background: var(--sky); }
+        #ai-input-area {
+            border-top: 1px solid var(--surface0);
+            padding: 10px;
+            display: flex; gap: 8px; align-items: flex-end;
+        }
+        #ai-textarea {
+            flex: 1; background: var(--surface0); border: 1px solid var(--surface1); color: var(--text);
+            border-radius: 8px; padding: 8px 10px; resize: none; font-size: .83rem;
+            max-height: 140px; overflow-y: auto; outline: none; line-height: 1.5;
+        }
+        #ai-textarea:focus { border-color: var(--accent); }
+        #ai-send { background: var(--accent); color: var(--on-accent); border: none; border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 700; font-size: .85rem; flex-shrink: 0; }
+        #ai-send:disabled { opacity: .5; cursor: default; }
+        .ai-include-row { padding: 4px 10px 0; display: flex; align-items: center; gap: 6px; font-size: .75rem; color: var(--muted); }
+        .ai-include-row label { display: flex; align-items: center; gap: 4px; cursor: pointer; color: var(--subtext2); }
+
+        /* ── Log panel ── */
+        #log-panel {
+            height: 0; border-top: none;
+            background: var(--crust);
+            display: flex; flex-direction: column;
+            transition: height .2s;
+            overflow: hidden;
+        }
+        #log-panel.open { height: 40%; border-top: 1px solid var(--surface0); }
+        #log-header {
+            padding: 4px 12px;
+            background: var(--mantle);
+            border-bottom: 1px solid var(--surface0);
+            font-size: .75rem; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+            display: flex; align-items: center; gap: 8px;
+        }
+        #log-clear { font-size: .7rem; color: var(--red); cursor: pointer; margin-left: auto; }
+        #log-content { flex: 1; overflow-y: auto; padding: 4px 8px; font-family: 'Cascadia Code', monospace; font-size: .75rem; }
+        .log-line { display: flex; gap: 8px; padding: 1px 0; }
+        .log-ts { color: var(--muted); flex-shrink: 0; }
+        .log-lvl { flex-shrink: 0; width: 38px; }
+        .log-lvl.log  { color: var(--green); }
+        .log-lvl.warn { color: var(--yellow); }
+        .log-lvl.error { color: var(--red); }
+        .log-lvl.info  { color: var(--blue); }
+        .log-msg { white-space: pre-wrap; word-break: break-all; color: var(--subtext); }
+
+        /* ── Status bar ── */
+        #statusbar {
+            height: 22px; min-height: 22px;
+            background: var(--accent); color: var(--on-accent);
+            font-size: .72rem; font-weight: 600;
+            display: flex; align-items: center; padding: 0 10px; gap: 14px;
+        }
+        #statusbar .sep { color: var(--sep); }
+        #statusbar #save-status { margin-left: auto; }
+
+        /* ── Modal overrides ── */
+        .modal-content { background: var(--base); color: var(--text); border: 1px solid var(--surface0); }
+        .modal-header, .modal-footer { border-color: var(--surface0); }
+        .form-label { color: var(--subtext); font-size: .85rem; }
+        .form-control, .form-select {
+            background: var(--surface0); border-color: var(--surface1); color: var(--text); font-size: .85rem;
+        }
+        .form-control:focus, .form-select:focus { background: var(--surface0); color: var(--text); border-color: var(--accent); box-shadow: 0 0 0 2px rgba(203,166,247,.2); }
+        .form-check-input { background-color: var(--surface1); border-color: var(--overlay); }
+        .form-check-label { color: var(--subtext); }
+        :root[data-bs-theme="dark"] .btn-close { filter: invert(1); }
+
+        /* ── Misc ── */
+        #unsaved-dot { width: 8px; height: 8px; background: var(--yellow); border-radius: 50%; display: none; }
+        #unsaved-dot.show { display: inline-block; }
+        .spinner-sm { width: 14px; height: 14px; border-width: 2px; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--surface1); border-radius: 3px; }
+    </style>
+</head>
+<body>
+
+<!-- ── Top Bar ── -->
+<div id="topbar">
+    <div class="brand">🗂️ DevIDE</div>
+    <select id="plugin-select" title="Select plugin"></select>
+    <span id="topbar-file" class="file-path">No file open</span>
+    <div id="unsaved-dot" title="Unsaved changes"></div>
+    <button class="mini" id="btn-close-file" onclick="closeCurrentFile()" title="Close file" aria-label="Close file" hidden><i class="bi bi-x-lg"></i></button>
+
+    <div class="actions">
+        <button class="tbtn" id="btn-reload" onclick="reloadModule()" title="Reload this module into memory (no server restart)"><i class="bi bi-lightning-charge"></i> Reload Module</button>
+        <button class="tbtn primary" id="btn-save" onclick="saveFile()" title="Save (Ctrl+S / ⌘S)" hidden><i class="bi bi-floppy"></i> Save</button>
+        <button class="tbtn" id="btn-new-plugin" onclick="openNewPluginModal()"><i class="bi bi-plus-circle"></i> New Plugin</button>
+        <button class="tbtn" id="btn-ai-toggle" onclick="toggleAI()"><i class="bi bi-stars"></i> AI</button>
+        <button class="tbtn" id="btn-logs-toggle" onclick="toggleLogs()"><i class="bi bi-terminal"></i> Logs</button>
+        <button class="tbtn danger" onclick="restartServer()" title="Restart server (only needed after platform changes)"><i class="bi bi-arrow-clockwise"></i></button>
+        <a class="tbtn disabled" id="btn-preview" target="_blank" rel="noopener" aria-label="Preview plugin"><i class="bi bi-box-arrow-up-right"></i></a>
+            <button class="tbtn" id="btn-theme" onclick="toggleTheme()" aria-label="Toggle theme"></button>
+            <a href="/" class="tbtn"><i class="bi bi-house"></i></a>
+    </div>
+</div>
+
+<!-- ── Main Layout ── -->
+<div id="layout">
+
+    <!-- File Tree -->
+    <div id="sidebar">
+        <div id="sidebar-tabs">
+            <button class="side-tab active" id="tab-files" onclick="showTab('files')">Files</button>
+            <button class="side-tab" id="tab-git" onclick="showTab('git')">Git<span class="badge-count" id="git-count"></span></button>
+            <button class="mini" id="btn-hidden" onclick="toggleHidden()" aria-label="Show hidden files"></button>
+            <button class="mini" onclick="refreshAll()" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
+        </div>
+        <div id="file-tree"><div class="tree-item" style="padding-left:12px;color:var(--muted)">Loading…</div></div>
+        <div id="git-panel" hidden></div>
+    </div>
+
+    <div id="sidebar-resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0"
+         title="Drag to resize, double-click to reset"></div>
+
+    <!-- Editor + AI -->
+    <div id="editor-area">
+        <div id="editor-wrap">
+            <div id="monaco"></div>
+            <div id="diff-view" hidden>
+                <div id="diff-header">
+                    <span id="diff-title"></span>
+                    <button class="tbtn primary" id="diff-action" hidden></button>
+                    <button class="tbtn" onclick="closeDiff()"><i class="bi bi-x"></i> Close</button>
+                </div>
+                <div id="diff-editor"></div>
+            </div>
+
+            <!-- Log Panel (inside editor-wrap so it doesn't affect AI width) -->
+            <div id="log-panel">
+                <div id="log-header">
+                    <i class="bi bi-terminal"></i> Server Logs
+                    <select id="log-level-filter" style="background:var(--surface0);border:1px solid var(--surface1);color:var(--text);border-radius:4px;padding:1px 6px;font-size:.7rem;margin-left:8px">
+                        <option value="">All</option>
+                        <option value="log">log</option>
+                        <option value="warn">warn</option>
+                        <option value="error">error</option>
+                    </select>
+                    <span id="log-clear" onclick="clearLogs()">Clear</span>
+                </div>
+                <div id="log-content"></div>
+            </div>
+        </div>
+
+        <div id="ai-resizer" class="resizer" role="separator" aria-orientation="vertical" aria-label="Resize AI panel" tabindex="0"
+             title="Drag to resize, double-click to reset" hidden></div>
+
+        <!-- AI Panel -->
+        <div id="ai-panel">
+            <div id="ai-header">
+                <span id="ai-title"><i class="bi bi-stars"></i> AI Assistant</span>
+                <button class="tbtn" onclick="newChat()" title="Start a new chat"><i class="bi bi-plus-lg"></i> New</button>
+                <button class="tbtn" id="btn-ai-history" onclick="toggleHistory()" title="Earlier chats for this plugin"><i class="bi bi-clock-history"></i> History</button>
+            </div>
+            <div id="ai-history" hidden></div>
+            <div id="ai-messages">
+            </div>
+            <div class="ai-include-row">
+                <label title="Write completed AI changes to disk as soon as the reply finishes">
+                    <input type="checkbox" id="ai-auto-apply"> Auto apply changes
+                </label>
+                <span id="ai-auto-hint"></span>
+            </div>
+            <div id="ai-input-area">
+                <textarea id="ai-textarea" rows="2" placeholder="Ask anything about this plugin…" onkeydown="aiKeyDown(event)"></textarea>
+                <button id="ai-send" onclick="sendAI()"><i class="bi bi-send"></i></button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- ── Status Bar ── -->
+<div id="statusbar">
+    <span id="sb-plugin">No plugin</span>
+    <span class="sep">|</span>
+    <span id="sb-lang">—</span>
+    <span class="sep">|</span>
+    <span id="sb-branch">—</span>
+    <span class="sep">|</span>
+    <span id="sb-user"></span>
+    <span id="save-status"></span>
+</div>
+
+<!-- New Plugin Modal -->
+<div class="modal fade" id="newPluginModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">Create New Plugin</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div id="np-error" class="alert alert-danger d-none py-2 small"></div>
+                <div class="row g-3">
+                    <div class="col-8">
+                        <label class="form-label">Plugin Name *</label>
+                        <input type="text" class="form-control" id="np-name" placeholder="My Awesome Plugin">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label">Icon</label>
+                        <input type="text" class="form-control" id="np-icon" value="🔌" maxlength="4">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label">Description</label>
+                        <input type="text" class="form-control" id="np-desc" placeholder="What does this plugin do?">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label">Color</label>
+                        <select class="form-select" id="np-color">
+                            <option>blue</option><option>green</option><option>purple</option>
+                            <option>orange</option><option>pink</option><option>red</option>
+                            <option>indigo</option><option>teal</option><option>cyan</option><option>yellow</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label">Roles (comma-separated)</label>
+                        <input type="text" class="form-control" id="np-roles" placeholder="leave blank = public">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label d-block mb-2">Scaffold files</label>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="np-service" checked>
+                            <label class="form-check-label" for="np-service">service.js</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" id="np-www" checked>
+                            <label class="form-check-label" for="np-www">www/index.html</label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button class="btn btn-primary" onclick="createPlugin()" id="np-submit">Create Plugin</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- New File Modal -->
+<div class="modal fade" id="newFileModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold">New File</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div id="nf-error" class="alert alert-danger d-none py-2 small"></div>
+                <label class="form-label">File path (relative to plugin root)</label>
+                <input type="text" class="form-control" id="nf-path" placeholder="www/page.html">
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button class="btn btn-primary" onclick="createNewFile()">Create</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs/loader.js"></script>
+<script>
+// ── Auth ─────────────────────────────────────────────────────────────────────
+const TOKEN = new URLSearchParams(window.location.search).get('token')
+           || localStorage.getItem('auth_token');
+
+function ah() { return { 'Authorization': 'Bearer ' + TOKEN, 'Content-Type': 'application/vnd.devide+json' }; }
+
+async function api(method, endpoint, body) {
+    const opts = { method, headers: ah() };
+    if (body !== undefined) opts.body = JSON.stringify(body);
+    const r = await fetch('/api/devide' + endpoint, opts);
+    const d = await r.json().catch(() => null);
+    if (!r.ok || d === null) throw new Error(d?.error || `Request failed (${r.status} ${r.statusText})`);
+    return d;
+}
+
+const query = params => '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let monacoEditor = null;
+let currentPlugin = null;
+let currentFile   = null;
+let plugins       = [];
+let logStream     = null;
+let logLines      = [];
+let logOpen       = false;
+let aiOpen        = false;
+let unsaved       = false;
+let suppressChange = false; // true while we're doing programmatic setValue
+
+// ── Theme ─────────────────────────────────────────────────────────────────────
+const currentTheme = () => document.documentElement.dataset.bsTheme;
+const editorTheme = () => currentTheme() === 'light' ? 'vs' : 'vs-dark';
+
+function showThemeButton() {
+    const light = currentTheme() === 'light';
+    const btn = document.getElementById('btn-theme');
+    btn.innerHTML = `<i class="bi ${light ? 'bi-moon' : 'bi-sun'}"></i>`;
+    btn.title = light ? 'Switch to dark theme' : 'Switch to light theme';
+}
+
+function toggleTheme() {
+    const theme = currentTheme() === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.bsTheme = theme;
+    try { localStorage.setItem('devide_theme', theme); } catch(e) {}
+    window.monaco?.editor.setTheme(editorTheme()); // covers the diff view too
+    showThemeButton();
+}
+showThemeButton();
+
+// ── Session: survive a page reload ───────────────────────────────────────────
+// Remembers where you were, and keeps unsaved edits until they are saved or discarded.
+const SESSION_KEY = 'devide_session';
+let sessionReady = false;   // nothing is recorded until the earlier session is restored
+let savedContent = '';      // the open file as last read from or written to disk
+let draftTimer = null;
+let draftStored = true;
+let editorLoaded;
+const editorReady = new Promise(resolve => editorLoaded = resolve);
+
+const draftKey = (plugin, file) => `devide_draft:${plugin}/${file}`;
+
+function readStored(storage, key) {
+    try { return JSON.parse(storage().getItem(key)); } catch(e) { return null; }
+}
+
+// This tab's own session wins; a new tab starts from the most recent one
+const readSession = () => readStored(() => sessionStorage, SESSION_KEY) || readStored(() => localStorage, SESSION_KEY) || {};
+
+function saveSession() {
+    if (!sessionReady) return;
+    const state = JSON.stringify({
+        plugin: currentPlugin, file: currentFile, view: currentFile ? monacoEditor?.saveViewState() : null,
+        tab: gitState.tab, ai: aiOpen, logs: logOpen
+    });
+    try { sessionStorage.setItem(SESSION_KEY, state); localStorage.setItem(SESSION_KEY, state); } catch(e) {}
+}
+
+function storeDraft() {
+    clearTimeout(draftTimer);
+    if (!unsaved || !currentFile || !monacoEditor) return;
+    try {
+        localStorage.setItem(draftKey(currentPlugin, currentFile), JSON.stringify({ content: monacoEditor.getValue(), base: savedContent }));
+        draftStored = true;
+    } catch(e) {
+        draftStored = false; // storage full or blocked: the browser will warn before leaving
+    }
+}
+
+function dropDraft(plugin, file) {
+    clearTimeout(draftTimer);
+    try { localStorage.removeItem(draftKey(plugin, file)); } catch(e) {}
+}
+
+// Puts unsaved edits from before a reload back into the editor
+function restoreDraft(plugin, file, diskContent) {
+    const draft = readStored(() => localStorage, draftKey(plugin, file));
+    if (!draft || draft.content === diskContent) return dropDraft(plugin, file);
+    if (draft.base !== diskContent && !confirm(`"${file}" changed on disk after your unsaved edit.\n\nOK: bring back your unsaved edit\nCancel: discard it and keep the file on disk`)) {
+        return dropDraft(plugin, file);
+    }
+    setEditorValue(draft.content);
+    markUnsaved();
+    showStatus('Unsaved changes restored', 'warn');
+}
+
+async function restoreSession(state) {
+    await editorReady;
+    if (state.tab === 'git') showTab('git');
+    if (state.ai) toggleAI();
+    if (state.logs) toggleLogs();
+    if (state.file && state.plugin === currentPlugin
+        && flatten(getSelectedPlugin()?.files || []).includes(state.file)) {
+        await openFile(state.file);
+        if (state.view && currentFile === state.file) monacoEditor.restoreViewState(state.view);
+    }
+    sessionReady = true;
+    saveSession();
+}
+
+window.addEventListener('pagehide', () => { storeDraft(); saveSession(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { storeDraft(); saveSession(); } });
+
+// ── Monaco setup ──────────────────────────────────────────────────────────────
+require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' } });
+require(['vs/editor/editor.main'], function() {
+    monacoEditor = monaco.editor.create(document.getElementById('monaco'), {
+        value: NO_FILE,
+        readOnly: true,
+        language: 'javascript',
+        theme: editorTheme(),
+        fontSize: 14,
+        fontFamily: "'Cascadia Code', 'Fira Code', monospace",
+        fontLigatures: true,
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false,
+        automaticLayout: true,
+        wordWrap: 'off',
+        lineNumbers: 'on',
+        renderLineHighlight: 'line',
+        tabSize: 4,
+        insertSpaces: true,
+    });
+
+    monacoEditor.addCommand(
+        monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS,
+        () => saveFile()
+    );
+
+    monacoEditor.onDidChangeModelContent(() => {
+        if (suppressChange || !currentFile) return;
+        markUnsaved();
+        clearTimeout(draftTimer);
+        draftTimer = setTimeout(storeDraft, 400);
+    });
+    editorLoaded();
+});
+
+function langFromExt(filename) {
+    const ext = (filename || '').split('.').pop().toLowerCase();
+    return { js: 'javascript', ts: 'typescript', html: 'html', css: 'css',
+             json: 'json', md: 'markdown', txt: 'plaintext', sh: 'shell',
+             py: 'python', sql: 'sql', xml: 'xml', yaml: 'yaml', yml: 'yaml' }[ext] || 'plaintext';
+}
+
+// ── Plugin & file loading ─────────────────────────────────────────────────────
+async function loadPlugins() {
+    try {
+        plugins = await api('GET', '/plugins');
+        const sel = document.getElementById('plugin-select');
+        const prev = sel.value || readSession().plugin;
+        sel.innerHTML = plugins.map(p => `<option value="${escHtml(p.id)}">${escHtml(p.icon)} ${escHtml(p.name)}</option>`).join('');
+        if (prev && plugins.find(p => p.id === prev)) sel.value = prev;
+        renderFileTree();
+        refreshGit();
+    } catch(e) {
+        showStatus('Error: ' + e.message, 'error');
+    }
+}
+
+function getSelectedPlugin() {
+    const id = document.getElementById('plugin-select').value;
+    return plugins.find(p => p.id === id) || null;
+}
+
+document.getElementById('plugin-select').addEventListener('change', (e) => {
+    if (unsaved) {
+        if (!confirm('You have unsaved changes. Discard?')) {
+            // Revert the dropdown to the previously active plugin
+            e.target.value = currentPlugin || '';
+            return;
+        }
+    }
+    closeDiff();
+    closeFile();
+    renderFileTree();
+    gitState.fileOnly = false;
+    refreshGit();
+});
+
+// Callers have already confirmed that unsaved edits can go
+function closeFile() {
+    if (currentFile) dropDraft(currentPlugin, currentFile);
+    currentFile = null;
+    unsaved = false;
+    document.getElementById('unsaved-dot').classList.remove('show');
+    document.getElementById('topbar-file').textContent = 'No file open';
+    document.getElementById('sb-lang').textContent = '—';
+    setEditorValue(NO_FILE);
+    if (monacoEditor) monaco.editor.setModelLanguage(monacoEditor.getModel(), 'javascript');
+    showFileControls();
+}
+
+const NO_FILE = '// Select a file from the sidebar to start editing';
+
+// Save and close only make sense, and typing is only possible, while a file is open
+function showFileControls() {
+    const open = !!currentFile;
+    document.getElementById('btn-save').hidden = !open;
+    document.getElementById('btn-close-file').hidden = !open;
+    monacoEditor?.updateOptions({ readOnly: !open });
+}
+
+function closeCurrentFile() {
+    if (unsaved && !confirm(`"${currentFile}" has unsaved changes. Close without saving?`)) return;
+    closeDiff();
+    closeFile();
+    renderFileTree();
+    if (gitState.fileOnly) refreshGit();
+}
+
+function setEditorValue(value) {
+    if (!monacoEditor) return;
+    suppressChange = true;
+    monacoEditor.setValue(value);
+    suppressChange = false;
+}
+
+// Files and folders starting with "." or "_" are left out of the tree unless asked for
+let showHidden = false;
+try { showHidden = localStorage.getItem('devide_show_hidden') === '1'; } catch(e) {}
+const isHidden = name => /^[._]/.test(name);
+
+function showHiddenButton() {
+    const btn = document.getElementById('btn-hidden');
+    btn.innerHTML = `<i class="bi ${showHidden ? 'bi-eye' : 'bi-eye-slash'}"></i>`;
+    btn.classList.toggle('on', showHidden);
+    btn.setAttribute('aria-pressed', showHidden);
+    btn.title = showHidden ? 'Hide files and folders starting with . or _' : 'Show files and folders starting with . or _';
+}
+
+function toggleHidden() {
+    showHidden = !showHidden;
+    try { localStorage.setItem('devide_show_hidden', showHidden ? '1' : '0'); } catch(e) {}
+    showHiddenButton();
+    renderFileTree();
+}
+showHiddenButton();
+
+// Folders start expanded; the ones you close are remembered for each plugin
+const collapsed = (() => {
+    try { return new Set(JSON.parse(localStorage.getItem('devide_collapsed') || '[]')); } catch(e) { return new Set(); }
+})();
+const folderKey = dir => `${currentPlugin}/${dir}`;
+
+function saveCollapsed() {
+    try { localStorage.setItem('devide_collapsed', JSON.stringify([...collapsed])); } catch(e) {}
+}
+
+function toggleFolder(dir) {
+    const key = folderKey(dir);
+    if (!collapsed.delete(key)) collapsed.add(key);
+    saveCollapsed();
+    renderFileTree();
+}
+
+// Opens every folder above a file, so the open file can be seen in the tree
+function revealFile(file) {
+    const parts = file.split('/');
+    let changed = false;
+    for (let i = 1; i < parts.length; i++) changed = collapsed.delete(folderKey(parts.slice(0, i).join('/'))) || changed;
+    if (changed) saveCollapsed();
+}
+
+function renderFileTree() {
+    const plugin = getSelectedPlugin();
+    const container = document.getElementById('file-tree');
+    if (!plugin) { container.innerHTML = '<div class="tree-item" style="padding-left:12px;color:var(--muted)">No plugin selected</div>'; return; }
+
+    currentPlugin = plugin.id;
+    document.getElementById('sb-plugin').textContent = plugin.name;
+    syncChat(plugin.id);
+    saveSession();
+    updatePreviewLink(plugin);
+
+    function renderNodes(nodes, depth) {
+        return nodes.filter(n => showHidden || !isHidden(n.name)).map(n => {
+            const indent = `padding-left:${8 + depth * 10}px`;
+            if (n.type === 'dir') {
+                const open = !collapsed.has(folderKey(n.path));
+                return `<div class="tree-item tree-dir" style="${indent}" data-dir="${escHtml(n.path)}" role="button" tabindex="0" aria-expanded="${open}">
+                    <i class="bi bi-chevron-${open ? 'down' : 'right'}"></i><i class="bi bi-folder${open ? '2-open' : '-fill'}"></i> ${escHtml(n.name)}
+                </div>` + (open ? renderNodes(n.children || [], depth + 1) : '');
+            }
+            const active = n.path === currentFile ? ' active' : '';
+            return `<div class="tree-item${active}" style="${indent}" data-file="${escHtml(n.path)}">
+                <i class="bi tree-spacer"></i><i class="bi ${fileIcon(n.name)}"></i> ${escHtml(n.name)}
+            </div>`;
+        }).join('');
+    }
+
+    container.innerHTML = renderNodes(plugin.files || [], 0) +
+        `<div class="tree-new-file tree-indent" onclick="openNewFileModal()"><i class="bi bi-plus-sm"></i> New file…</div>`;
+}
+
+// Direct link to the plugin's page; the token is passed the same way the landing page does it
+function updatePreviewLink(plugin) {
+    const link = document.getElementById('btn-preview');
+    const hasPage = flatten(plugin.files || []).includes('www/index.html');
+    link.classList.toggle('disabled', !hasPage);
+    link.title = hasPage ? `Open /${plugin.id}/ in a new tab` : 'This plugin has no www/index.html to preview';
+    if (hasPage) link.href = `/${encodeURIComponent(plugin.id)}/?token=${encodeURIComponent(TOKEN)}`;
+    else link.removeAttribute('href');
+}
+
+function fileIcon(name) {
+    const ext = name.split('.').pop().toLowerCase();
+    return { js: 'bi-filetype-js', ts: 'bi-filetype-tsx', html: 'bi-filetype-html',
+             css: 'bi-filetype-css', json: 'bi-filetype-json', md: 'bi-markdown' }[ext] || 'bi-file-earmark';
+}
+
+document.getElementById('file-tree').addEventListener('click', e => {
+    const folder = e.target.closest('[data-dir]');
+    if (folder) return toggleFolder(folder.dataset.dir);
+    const item = e.target.closest('[data-file]');
+    if (item) openFile(item.dataset.file);
+});
+
+document.getElementById('file-tree').addEventListener('keydown', e => {
+    const folder = e.target.closest('[data-dir]');
+    if (!folder || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    const dir = folder.dataset.dir;
+    toggleFolder(dir);
+    // The tree was redrawn, so keyboard focus is put back (not done for mouse clicks, to avoid an outline)
+    [...document.querySelectorAll('#file-tree [data-dir]')].find(el => el.dataset.dir === dir)?.focus({ preventScroll: true });
+});
+
+async function openFile(filePath, force) {
+    if (!currentPlugin || !monacoEditor) return;
+    if (!force && unsaved && !confirm('You have unsaved changes. Discard?')) return;
+    const plugin = currentPlugin;
+    try {
+        const d = await api('GET', '/file' + query({ plugin, file: filePath }));
+        if (plugin !== currentPlugin) return;
+        // Leaving a file was confirmed above; "force" means the disk version must be shown
+        if (unsaved && currentFile) dropDraft(plugin, currentFile);
+        if (force) dropDraft(plugin, filePath);
+        savedContent = d.content;
+        revealFile(filePath);
+        closeDiff();
+        currentFile = filePath;
+        unsaved = false;
+        document.getElementById('unsaved-dot').classList.remove('show');
+        document.getElementById('topbar-file').textContent = `${currentPlugin} / ${filePath}`;
+        document.getElementById('sb-lang').textContent = langFromExt(filePath);
+        if (monacoEditor) {
+            suppressChange = true;
+            monaco.editor.setModelLanguage(monacoEditor.getModel(), langFromExt(filePath));
+            monacoEditor.setValue(d.content);
+            suppressChange = false;
+        }
+        showFileControls();
+        restoreDraft(plugin, filePath, d.content);
+        renderFileTree();
+        if (gitState.fileOnly) refreshGit();
+    } catch(e) {
+        showStatus('Error: ' + e.message, 'error');
+    }
+}
+
+// ── Save ──────────────────────────────────────────────────────────────────────
+async function saveFile() {
+    if (!currentPlugin || !currentFile || !monacoEditor) return;
+    const plugin = currentPlugin, file = currentFile;
+    const content = monacoEditor.getValue();
+    try {
+        const d = await api('POST', '/file', { plugin, file, content });
+        // Keep the unsaved marker if typing continued while saving
+        if (plugin === currentPlugin && file === currentFile) {
+            savedContent = content;
+            if (monacoEditor.getValue() === content) {
+                unsaved = false;
+                document.getElementById('unsaved-dot').classList.remove('show');
+                dropDraft(plugin, file);
+            } else storeDraft();
+        }
+        if (d.warning) showStatus(`Saved, but ${d.warning}`, 'error');
+        else if (file.endsWith('.js') && !file.startsWith('www/') || file === 'plugin.json') showStatus('Saved — click Reload Module to apply now', 'warn');
+        else showStatus('Saved ✓', 'ok');
+        refreshGit();
+        return true;
+    } catch(e) {
+        showStatus('Save failed: ' + e.message, 'error');
+        alert('Save failed: ' + e.message);
+        return false;
+    }
+}
+
+function markUnsaved() {
+    if (!unsaved) {
+        unsaved = true;
+        document.getElementById('unsaved-dot').classList.add('show');
+    }
+}
+
+// ── New file ──────────────────────────────────────────────────────────────────
+function openNewFileModal() {
+    if (!currentPlugin) return alert('Select a plugin first.');
+    document.getElementById('nf-path').value = '';
+    document.getElementById('nf-error').classList.add('d-none');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('newFileModal')).show();
+    setTimeout(() => document.getElementById('nf-path').focus(), 200);
+}
+
+async function createNewFile() {
+    const filePath = document.getElementById('nf-path').value.trim();
+    if (!filePath) return;
+    try {
+        if (flatten(getSelectedPlugin()?.files || []).includes(filePath)) throw new Error('That file already exists');
+        await api('POST', '/file', { plugin: currentPlugin, file: filePath, content: '' });
+        bootstrap.Modal.getInstance(document.getElementById('newFileModal')).hide();
+        await loadPlugins();
+        await openFile(filePath);
+    } catch(e) {
+        const el = document.getElementById('nf-error');
+        el.textContent = e.message; el.classList.remove('d-none');
+    }
+}
+
+// ── New plugin ────────────────────────────────────────────────────────────────
+function openNewPluginModal() {
+    document.getElementById('np-name').value = '';
+    document.getElementById('np-desc').value = '';
+    document.getElementById('np-icon').value = '🔌';
+    document.getElementById('np-roles').value = '';
+    document.getElementById('np-error').classList.add('d-none');
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('newPluginModal')).show();
+    setTimeout(() => document.getElementById('np-name').focus(), 200);
+}
+
+async function createPlugin() {
+    const name = document.getElementById('np-name').value.trim();
+    if (!name) { document.getElementById('np-error').textContent = 'Name is required'; document.getElementById('np-error').classList.remove('d-none'); return; }
+    const rolesRaw = document.getElementById('np-roles').value.trim();
+    const roles = rolesRaw ? rolesRaw.split(',').map(r => r.trim()).filter(Boolean) : [];
+    const body = {
+        name, description: document.getElementById('np-desc').value.trim(),
+        icon: document.getElementById('np-icon').value.trim() || '🔌',
+        color: document.getElementById('np-color').value,
+        roles, hasService: document.getElementById('np-service').checked,
+        hasWww: document.getElementById('np-www').checked
+    };
+    const btn = document.getElementById('np-submit');
+    btn.disabled = true; btn.textContent = 'Creating…';
+    try {
+        const d = await api('POST', '/plugin/new', body);
+        bootstrap.Modal.getInstance(document.getElementById('newPluginModal')).hide();
+        await loadPlugins();
+        const sel = document.getElementById('plugin-select');
+        const folderName = d.folder;
+        const opt = [...sel.options].find(o => o.value === folderName);
+        if (opt && (!unsaved || confirm('Switch to the new plugin and discard unsaved changes?'))) { closeDiff(); closeFile(); sel.value = folderName; renderFileTree(); refreshGit(); }
+        if (d.loadError) showStatus(`Plugin "${name}" created but failed to load: ${d.loadError}`, 'error');
+        else showStatus(`Plugin "${name}" created and loaded ✓`, 'ok');
+    } catch(e) {
+        const el = document.getElementById('np-error');
+        el.textContent = e.message; el.classList.remove('d-none');
+    } finally {
+        btn.disabled = false; btn.textContent = 'Create Plugin';
+    }
+}
+
+// ── Logs ──────────────────────────────────────────────────────────────────────
+function toggleLogs() {
+    logOpen = !logOpen;
+    document.getElementById('log-panel').classList.toggle('open', logOpen);
+    document.getElementById('btn-logs-toggle').classList.toggle('active', logOpen);
+    saveSession();
+    // Relayout Monaco after the 200ms CSS transition finishes
+    setTimeout(() => monacoEditor?.layout(), 220);
+    if (logOpen) { fetchLogs(); startLogStream(); }
+    else stopLogStream();
+}
+
+async function fetchLogs() {
+    const level = document.getElementById('log-level-filter').value;
+    const params = '?tail=300' + (level ? '&level=' + level : '');
+    const d = await api('GET', '/logs' + params);
+    logLines = d;
+    renderLogs();
+}
+
+function renderLogs() {
+    const el = document.getElementById('log-content');
+    el.innerHTML = logLines.map(l =>
+        `<div class="log-line"><span class="log-ts">${l.ts.slice(11,19)}</span><span class="log-lvl ${escHtml(l.level)}">${escHtml(l.level)}</span><span class="log-msg">${escHtml(l.line)}</span></div>`
+    ).join('');
+    el.scrollTop = el.scrollHeight;
+}
+
+function clearLogs() { logLines = []; renderLogs(); }
+
+function startLogStream() {
+    if (logStream) return;
+    logStream = new EventSource('/api/devide/logs/stream?token=' + encodeURIComponent(TOKEN));
+    logStream.onmessage = e => {
+        const entry = JSON.parse(e.data);
+        const filter = document.getElementById('log-level-filter').value;
+        if (filter && entry.level !== filter) return;
+        logLines.push(entry);
+        if (logLines.length > 500) logLines.shift();
+        const el = document.getElementById('log-content');
+        const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        el.insertAdjacentHTML('beforeend',
+            `<div class="log-line"><span class="log-ts">${entry.ts.slice(11,19)}</span><span class="log-lvl ${entry.level}">${entry.level}</span><span class="log-msg">${escHtml(entry.line)}</span></div>`);
+        if (atBottom) el.scrollTop = el.scrollHeight;
+    };
+}
+
+function stopLogStream() {
+    if (logStream) { logStream.close(); logStream = null; }
+}
+
+document.getElementById('log-level-filter').addEventListener('change', () => { if (logOpen) fetchLogs(); });
+
+// ── AI ────────────────────────────────────────────────────────────────────────
+function toggleAI() {
+    aiOpen = !aiOpen;
+    document.getElementById('ai-panel').classList.toggle('open', aiOpen);
+    document.getElementById('ai-resizer').hidden = !aiOpen;
+    saveSession();
+    document.getElementById('btn-ai-toggle').classList.toggle('active', aiOpen);
+    if (aiOpen && monacoEditor) setTimeout(() => monacoEditor.layout(), 50);
+}
+
+function aiKeyDown(e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendAI(); }
+}
+
+const GREETING = 'Hi! I know the HyperApps plugin system and can read your plugin\'s files. Describe what you want: I will prepare the file changes for you to review and apply.';
+let aiBusy = null;          // { controller, session } while a reply is streaming
+let chat = null;            // the conversation shown in the panel
+let autoApplying = false;
+const autoApplyBox = document.getElementById('ai-auto-apply');
+try { autoApplyBox.checked = localStorage.getItem('devide_auto_apply') === '1'; } catch(e) {}
+function showAutoApplyHint() {
+    document.getElementById('ai-auto-hint').textContent = autoApplyBox.checked
+        ? '· Backed up first, undo any time' : '· Off: review, then apply';
+}
+autoApplyBox.addEventListener('change', () => {
+    try { localStorage.setItem('devide_auto_apply', autoApplyBox.checked ? '1' : '0'); } catch(e) {}
+    showAutoApplyHint();
+});
+showAutoApplyHint();
+let chatRequest = 0;
+
+const newSession = plugin => ({
+    id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10),
+    plugin, title: '', messages: [], proposals: []
+});
+
+// ── Chat history ──────────────────────────────────────────────────────────────
+// Opens the latest chat of a plugin when the selection changes
+async function syncChat(plugin) {
+    if (chat?.plugin === plugin) return;
+    chat = null;
+    const request = ++chatRequest;
+    showHistory(false);
+    renderChat();
+    let loaded = null;
+    try {
+        if (aiBusy?.session.plugin === plugin) loaded = aiBusy.session;
+        else {
+            const [latest] = await api('GET', '/chats' + query({ plugin }));
+            if (latest) loaded = await api('GET', '/chats/item' + query({ plugin, id: latest.id }));
+        }
+    } catch(e) {
+        showStatus('Could not load chat history: ' + e.message, 'error');
+    }
+    if (request !== chatRequest) return;
+    chat = loaded || newSession(plugin);
+    renderChat();
+}
+
+// Saves of one chat run in order, so an older state never overwrites a newer one
+function saveChat(session) {
+    if (!session.messages.length || session.deleted) return Promise.resolve();
+    session.saving = (session.saving || Promise.resolve()).then(() => {
+        if (session.deleted) return;
+        const { id, title, messages, proposals } = session;
+        return api('POST', '/chats', { plugin: session.plugin, chat: { id, title, messages, proposals } });
+    }).catch(e => showStatus('Chat not saved: ' + e.message, 'error'));
+    return session.saving;
+}
+
+function newChat() {
+    if (!currentPlugin) return;
+    chatRequest++;
+    chat = newSession(currentPlugin);
+    showHistory(false);
+    renderChat();
+    document.getElementById('ai-textarea').focus();
+}
+
+function showHistory(open) {
+    document.getElementById('ai-history').hidden = !open;
+    document.getElementById('ai-messages').hidden = open;
+    document.getElementById('btn-ai-history').classList.toggle('active', open);
+}
+
+function toggleHistory() {
+    const open = document.getElementById('ai-history').hidden;
+    showHistory(open);
+    if (open) renderHistory();
+}
+
+async function renderHistory() {
+    const box = document.getElementById('ai-history');
+    const plugin = currentPlugin;
+    if (!plugin) return;
+    box.replaceChildren(el('div', 'git-empty', 'Loading…'));
+    try {
+        if (chat?.saving) await chat.saving;
+        const items = await api('GET', '/chats' + query({ plugin }));
+        if (plugin !== currentPlugin) return;
+        box.replaceChildren();
+        if (!items.length) box.appendChild(el('div', 'git-empty', 'No saved chats for this plugin yet'));
+        items.forEach(item => {
+            const row = el('div', 'chat-row' + (item.id === chat?.id ? ' active' : ''));
+            const label = el('div', 'grow');
+            label.title = item.title;
+            label.append(el('div', 'grow', item.title),
+                el('div', 'chat-meta', `${new Date(item.updatedAt).toLocaleString()} · ${item.count} messages · ${item.user}`));
+            row.onclick = () => openChat(plugin, item.id);
+            row.append(label, iconButton('bi-trash', 'Delete chat', () => deleteChat(plugin, item)));
+            box.appendChild(row);
+        });
+    } catch(e) {
+        box.replaceChildren(el('div', 'git-empty', 'Error: ' + e.message));
+    }
+}
+
+async function openChat(plugin, id) {
+    const request = ++chatRequest;
+    try {
+        const loaded = chat?.id === id ? chat
+            : aiBusy?.session.id === id ? aiBusy.session
+            : await api('GET', '/chats/item' + query({ plugin, id }));
+        if (request !== chatRequest) return;
+        chat = loaded;
+        showHistory(false);
+        renderChat();
+    } catch(e) {
+        showStatus('Could not open chat: ' + e.message, 'error');
+    }
+}
+
+async function deleteChat(plugin, item) {
+    if (!confirm(`Delete the chat "${item.title}"? Unapplied proposals in it are lost.`)) return;
+    const open = chat?.id === item.id ? chat : null;
+    const running = aiBusy?.session.id === item.id ? aiBusy : null;
+    const session = open || running?.session;
+    if (session) session.deleted = true;
+    running?.controller.abort();
+    try {
+        await session?.saving;
+        await api('DELETE', '/chats', { plugin, id: item.id });
+        if (open && chat === open) { chat = newSession(plugin); renderChat(); }
+        renderHistory();
+    } catch(e) {
+        if (session) session.deleted = false;
+        alert('Delete failed: ' + e.message);
+    }
+}
+
+// ── Messages ──────────────────────────────────────────────────────────────────
+function renderChat() {
+    const box = document.getElementById('ai-messages');
+    box.replaceChildren();
+    document.getElementById('ai-title').title = chat?.title || '';
+    appendMessage('assistant', GREETING);
+    chat?.messages.forEach((m, index) => {
+        if (m.role === 'user') appendMessage('user', m.content);
+        else box.appendChild(replyBubble(chat, m, index));
+    });
+    if (chat?.live) box.appendChild(chat.live); // reply still streaming
+    updateSendButton();
+    scrollAI();
+}
+
+function replyBubble(session, message, index) {
+    const bubble = el('div', 'msg assistant');
+    const body = el('div', 'body');
+    body.innerHTML = renderMarkdown(message.content);
+    bubble.appendChild(body);
+    if (message.steps?.length) {
+        const log = el('details');
+        const list = el('div', 'steps');
+        message.steps.forEach(s => list.appendChild(stepLine(s)));
+        log.append(el('summary', '', `${message.steps.length} step${message.steps.length > 1 ? 's' : ''}`), list);
+        bubble.appendChild(log);
+    }
+    if (message.notice) addNote(bubble, message.notice);
+    if (message.error) addNote(bubble, message.error, 'error');
+    if (message.auto) addNote(bubble, message.auto, message.auto.startsWith('Not ') || message.auto.includes('Not applied') ? '' : 'ok');
+    const files = session.proposals.filter(p => p.message === index);
+    if (files.length) addProposalCards(bubble, session, files);
+    return bubble;
+}
+
+const stepLine = s => el('div', 'step' + (s.ok ? '' : ' failed'), s.label);
+const TOOL_ACTIONS = { read_file: 'Reading', write_file: 'Writing', append_file: 'Writing more of', edit_file: 'Editing', read_logs: 'Checking server logs' };
+
+// Live view of what the AI is doing. The clock keeps moving as long as the
+// request is open, and a warning appears if the server stops sending anything.
+function activityView() {
+    const root = el('div', 'activity');
+    const what = el('span', 'what', 'Sending your request…');
+    const clock = el('span', 'clock', '0:00');
+    const now = el('div', 'activity-now');
+    now.append(el('span', 'spinner-border spinner-sm'), what, clock);
+    const hint = el('div', 'activity-hint');
+    const list = el('div', 'steps');
+    root.append(list, now, hint);
+
+    const started = Date.now();
+    const steps = [];
+    let heard = started, changed = started;
+
+    function tick() {
+        const seconds = Math.floor((Date.now() - started) / 1000);
+        clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+        const silent = Math.floor((Date.now() - heard) / 1000);
+        const quiet = Math.floor((Date.now() - changed) / 1000);
+        hint.classList.toggle('warn', silent >= 20);
+        hint.textContent = silent >= 20 ? `Nothing received from the server for ${silent}s. It may be stuck: press ■ to stop and try again.`
+            : quiet >= 10 ? `Still connected. Waiting for the AI for ${quiet}s…`
+            : autoApplyBox.checked ? 'Working. Files are applied when it finishes. Press ■ to stop.'
+            : 'Working. Files appear here for review when it finishes. Press ■ to stop.';
+    }
+    const timer = setInterval(tick, 1000);
+    tick();
+
+    return {
+        root, steps,
+        update(event) {
+            heard = Date.now();
+            if (event.type === 'ping') return;
+            changed = heard;
+            if (event.type === 'step') what.textContent = event.step === 1 ? 'Waiting for the AI to respond…' : `Thinking about the next step (step ${event.step})…`;
+            else if (event.type === 'text') what.textContent = 'Writing a reply…';
+            else if (event.type === 'status') what.textContent = event.text;
+            else if (event.type === 'progress') {
+                const writing = ['write_file', 'append_file', 'edit_file'].includes(event.tool) && event.size;
+                what.textContent = `${TOOL_ACTIONS[event.tool] || event.tool} ${event.path || ''}`
+                    + (writing ? ` · ${(event.size / 1024).toFixed(1)} KB, ${event.lines} lines so far` : '…');
+            } else if (event.type === 'result') {
+                const step = { ok: event.ok, label: event.label };
+                steps.push(step);
+                list.appendChild(stepLine(step));
+            }
+            tick();
+        },
+        stop() { clearInterval(timer); }
+    };
+}
+
+function updateSendButton() {
+    const stop = !!aiBusy && aiBusy.session === chat;
+    const btn = document.getElementById('ai-send');
+    btn.innerHTML = stop ? '<i class="bi bi-stop-fill"></i>' : '<i class="bi bi-send"></i>';
+    btn.title = stop ? 'Stop' : 'Send';
+}
+
+async function sendAI() {
+    if (aiBusy) {
+        if (aiBusy.session === chat) aiBusy.controller.abort();
+        else showStatus('Another chat is still generating a reply', 'warn');
+        return;
+    }
+    if (autoApplying) return showStatus('Still applying the last changes…', 'warn');
+    const textarea = document.getElementById('ai-textarea');
+    const text = textarea.value.trim();
+    const session = chat;
+    if (!text || !session) return;
+    if (unsaved) showStatus('The AI sees the saved version of files, not unsaved edits', 'warn');
+    showHistory(false);
+
+    session.title = session.title || text.replace(/\s+/g, ' ').slice(0, 80);
+    session.messages.push({ role: 'user', content: text });
+    textarea.value = '';
+
+    // Unapplied proposals are sent back so the AI can continue or correct them
+    const drafts = session.proposals.filter(p => p.state === 'open')
+        .map(({ path, content, complete }) => ({ path, content, complete }));
+    const history = session.messages.map((m, i) => {
+        const files = session.proposals.filter(p => p.message === i)
+            .map(p => `${p.path} (${p.state === 'applied' ? 'applied' : p.state === 'undone' ? 'undone by the developer'
+                : p.complete ? 'not applied' : 'incomplete'})`);
+        const content = m.content || (m.error ? `(no reply: ${m.error})` : '(file changes only)');
+        return { role: m.role, content: content + (files.length ? `\n[Proposed files: ${files.join(', ')}]` : '') };
+    });
+
+    const controller = new AbortController();
+    aiBusy = { controller, session };
+    const bubble = el('div', 'msg assistant');
+    const body = el('div', 'body');
+    const activity = activityView();
+    bubble.append(body, activity.root);
+    session.live = bubble;
+    renderChat();
+    saveChat(session); // the question is kept even if the reply never arrives
+
+    let reply = '', done = null, failure = null;
+    try {
+        const r = await fetch('/api/devide/ai/chat', {
+            method: 'POST', headers: ah(), signal: controller.signal,
+            body: JSON.stringify({
+                messages: history, currentPlugin: session.plugin, drafts,
+                currentFile: session.plugin === currentPlugin ? currentFile : null
+            })
+        });
+        if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || `Request failed (${r.status})`);
+
+        const reader = r.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        for (;;) {
+            const { value, done: end } = await reader.read();
+            if (end) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop();
+            for (const line of lines.filter(Boolean)) {
+                const event = JSON.parse(line);
+                const follow = isAtBottom();
+                if (event.type === 'text') { reply += event.text; body.textContent = reply; }
+                if (event.type === 'done') done = event;
+                else activity.update(event);
+                if (follow && chat === session) scrollAI();
+            }
+        }
+        if (!done) failure = 'The connection dropped before the reply finished.';
+        else failure = done.error;
+    } catch(e) {
+        failure = e.name === 'AbortError' ? 'Stopped.' : e.message;
+    }
+
+    activity.stop();
+    aiBusy = null;
+    delete session.live;
+    const index = session.messages.length;
+    session.messages.push({ role: 'assistant', content: reply, steps: activity.steps, notice: done?.notice || undefined, error: failure || undefined });
+    for (const file of done?.files || []) {
+        // A newer version replaces any earlier open proposal for the same file
+        session.proposals.filter(p => p.path === file.path && p.state === 'open').forEach(p => p.state = 'replaced');
+        session.proposals.push({ ...file, plugin: session.plugin, message: index, state: 'open' });
+    }
+    saveChat(session);
+    if (chat === session) renderChat();
+    else {
+        updateSendButton();
+        if (!session.deleted) showStatus(`AI reply ready in chat "${session.title}"`, 'ok');
+    }
+    if (autoApplyBox.checked && !session.deleted) await autoApply(session, index);
+}
+
+// Applies one reply's files without asking. A reply that failed or left a file
+// unfinished is held back whole, so a plugin is not left half changed.
+async function autoApply(session, index) {
+    const files = session.proposals.filter(p => p.message === index && p.state === 'open');
+    if (!files.length) return;
+    const message = session.messages[index];
+    if (message.error || message.notice || files.some(p => !p.complete)) {
+        message.auto = 'Not auto applied because the reply did not finish. Review the files, or ask the AI to continue.';
+    } else {
+        autoApplying = true;
+        const skipped = [];
+        try {
+            for (const p of files) if (!await applyProposal(session, p, true)) skipped.push(p.path);
+        } finally {
+            autoApplying = false;
+        }
+        const applied = files.length - skipped.length;
+        message.auto = `Auto applied ${applied} of ${files.length} file${files.length > 1 ? 's' : ''}.`
+            + (skipped.length ? ` Not applied (unsaved edits or an error): ${skipped.join(', ')}` : '');
+    }
+    saveChat(session);
+    if (chat === session) { renderChat(); }
+}
+
+function appendMessage(role, text) {
+    const bubble = el('div', 'msg ' + role);
+    bubble.appendChild(el('div', 'body', text));
+    document.getElementById('ai-messages').appendChild(bubble);
+    return bubble;
+}
+
+function addNote(bubble, text, kind) {
+    bubble.appendChild(el('div', 'note ' + (kind || ''), text));
+}
+
+function button(label, onClick, className = 'mini') {
+    const b = el('button', className, label);
+    b.onclick = onClick;
+    return b;
+}
+
+function addProposalCards(bubble, session, files) {
+    files.forEach(p => {
+        const card = el('div', 'proposal');
+        const row = el('div', 'row-actions');
+        row.appendChild(button('Review diff', () => reviewProposal(session, p)));
+        if (p.state === 'applied') {
+            row.append('Applied ✓');
+            if (p.before !== undefined) row.appendChild(button('Undo', () => undoProposal(session, p)));
+        }
+        else if (p.state === 'replaced') row.append('Replaced by a newer version');
+        else if (!p.complete) row.append('Incomplete: ask the AI to continue');
+        else if (p.state === 'undone') row.append('Undone', button('Apply again', () => applyProposal(session, p), 'apply-btn'));
+        else row.appendChild(button('Apply', () => applyProposal(session, p), 'apply-btn'));
+        card.append(el('div', 'name', `${p.path}  (${p.isNew ? 'new' : 'changed'}, ${p.content.split('\n').length} lines)`), row);
+        bubble.appendChild(card);
+    });
+    if (files.filter(p => p.complete && p.state === 'open').length > 1) {
+        bubble.appendChild(button('Apply all complete files', async () => {
+            for (const p of files) {
+                if (p.state === 'open' && p.complete && !await applyProposal(session, p)) break;
+            }
+        }, 'apply-btn apply-all'));
+    }
+}
+
+// Content of a plugin file, or null if it does not exist
+async function readCurrent(plugin, file) {
+    const r = await fetch('/api/devide/file' + query({ plugin, file }), { headers: ah() });
+    if (r.status === 404) return null;
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !d) throw new Error(d?.error || `Could not read ${file}`);
+    return d.content;
+}
+
+async function reviewProposal(session, p) {
+    try {
+        // An applied change is compared with what was there before it
+        const applied = p.state === 'applied' && p.before !== undefined;
+        const original = applied ? p.before : await readCurrent(p.plugin, p.path);
+        openDiff(`${applied ? 'Applied' : 'Proposed'}: ${p.plugin} / ${p.path}`, p.path, original || '', p.content,
+            ['open', 'undone'].includes(p.state) && p.complete ? { label: 'Apply', run: () => applyProposal(session, p) } : null);
+    } catch(e) {
+        showStatus('Could not read the current file: ' + e.message, 'error');
+    }
+}
+
+// auto: no questions and no switching of files; anything needing a decision is skipped
+async function applyProposal(session, p, auto) {
+    if (!['open', 'undone'].includes(p.state) || !p.complete) return false;
+    const isOpen = () => p.plugin === currentPlugin && p.path === currentFile;
+    if (isOpen() && unsaved && (auto || !confirm(`"${p.path}" has unsaved edits. Overwrite them?`))) return false;
+    try {
+        const before = await readCurrent(p.plugin, p.path);
+        if (auto && isOpen() && unsaved) return false; // typing started meanwhile
+        const d = await api('POST', '/file', { plugin: p.plugin, file: p.path, content: p.content });
+        p.state = 'applied';
+        p.before = before;
+        saveChat(session);
+        if (chat === session) renderChatKeepingScroll();
+        if (!auto) closeDiff();
+        await loadPlugins();
+        if (isOpen() && !(auto && unsaved)) await openFile(p.path, true);
+        else if (!auto && p.plugin === currentPlugin && !unsaved) await openFile(p.path);
+        showStatus(d.warning || `Applied to ${p.path} ✓`, d.warning ? 'error' : 'ok');
+        return true;
+    } catch(e) {
+        showStatus(`Apply to ${p.path} failed: ${e.message}`, 'error');
+        if (!auto) alert(`Apply to ${p.path} failed: ${e.message}`);
+        return false;
+    }
+}
+
+// Puts a file back to how it was before the proposal was applied
+async function undoProposal(session, p) {
+    if (p.state !== 'applied') return;
+    const isOpen = () => p.plugin === currentPlugin && p.path === currentFile;
+    try {
+        const current = await readCurrent(p.plugin, p.path);
+        const question = current !== p.content ? `"${p.path}" has changed since this was applied. Undo anyway and lose the later changes?`
+            : p.before === null ? `Undo will delete the new file "${p.path}". Continue?`
+            : isOpen() && unsaved ? `"${p.path}" has unsaved edits which will be lost. Continue?` : null;
+        if (question && !confirm(question)) return;
+        if (p.before !== null) await api('POST', '/file', { plugin: p.plugin, file: p.path, content: p.before });
+        else if (current !== null) await api('DELETE', '/file', { plugin: p.plugin, file: p.path });
+        const removed = p.before === null;
+        p.state = 'undone';
+        delete p.before;
+        saveChat(session);
+        if (chat === session) renderChatKeepingScroll();
+        closeDiff();
+        const wasOpen = isOpen();
+        if (wasOpen && removed) closeFile();
+        await loadPlugins();
+        if (wasOpen && !removed) await openFile(p.path, true);
+        showStatus(`Undid the change to ${p.path}`, 'ok');
+    } catch(e) {
+        alert(`Undo of ${p.path} failed: ${e.message}`);
+    }
+}
+
+function renderChatKeepingScroll() {
+    const box = document.getElementById('ai-messages');
+    const top = box.scrollTop;
+    renderChat();
+    box.scrollTop = top;
+}
+
+// Code blocks are split out first, so Markdown rules never alter code and every
+// piece is escaped exactly once. Snippets are for reading; files come as proposals.
+function renderMarkdown(text) {
+    return text.split(/(```[^\n]*\n[\s\S]*?(?:```|$))/).map(part => {
+        const code = part.match(/^```[^\n]*\n([\s\S]*?)(?:```)?$/);
+        if (code) return `<pre><code>${escHtml(code[1])}</code></pre>`;
+        return escHtml(part)
+            .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+            .replace(/\*\*([^\n]+?)\*\*/g, '<strong>$1</strong>');
+    }).join('');
+}
+
+function isAtBottom() { const el = document.getElementById('ai-messages'); return el.scrollHeight - el.scrollTop - el.clientHeight < 60; }
+function scrollAI() { const el = document.getElementById('ai-messages'); el.scrollTop = el.scrollHeight; }
+// Unsaved edits are kept, so only warn if that failed or an AI reply would be lost
+window.addEventListener('beforeunload', e => {
+    storeDraft();
+    if (aiBusy || (unsaved && !draftStored)) e.preventDefault();
+});
+renderChat();
+
+// ── Diff view ─────────────────────────────────────────────────────────────────
+let diffEditor = null;
+
+function openDiff(title, file, original, modified, action) {
+    if (!monacoEditor) return;
+    closeDiff();
+    document.getElementById('monaco').hidden = true;
+    document.getElementById('diff-view').hidden = false;
+    document.getElementById('diff-title').textContent = title;
+    const btn = document.getElementById('diff-action');
+    btn.hidden = !action;
+    if (action) { btn.textContent = action.label; btn.onclick = action.run; }
+    diffEditor = monaco.editor.createDiffEditor(document.getElementById('diff-editor'), {
+        theme: editorTheme(), readOnly: true, automaticLayout: true, minimap: { enabled: false }
+    });
+    diffEditor.setModel({
+        original: monaco.editor.createModel(original, langFromExt(file)),
+        modified: monaco.editor.createModel(modified, langFromExt(file))
+    });
+}
+
+function closeDiff() {
+    if (diffEditor) {
+        const model = diffEditor.getModel();
+        diffEditor.dispose();
+        model?.original.dispose();
+        model?.modified.dispose();
+        diffEditor = null;
+    }
+    document.getElementById('diff-view').hidden = true;
+    document.getElementById('monaco').hidden = false;
+}
+
+// ── Git panel ─────────────────────────────────────────────────────────────────
+const gitState = { tab: 'files', source: 'commits', fileOnly: false, unchecked: new Set(), expanded: null, request: 0 };
+
+function showTab(tab) {
+    gitState.tab = tab;
+    saveSession();
+    document.getElementById('tab-files').classList.toggle('active', tab === 'files');
+    document.getElementById('tab-git').classList.toggle('active', tab === 'git');
+    document.getElementById('sidebar').classList.toggle('git', tab === 'git');
+    document.getElementById('file-tree').hidden = tab !== 'files';
+    document.getElementById('git-panel').hidden = tab !== 'git';
+    document.getElementById('btn-hidden').hidden = tab !== 'files';
+    refreshGit();
+}
+
+function refreshAll() { loadPlugins(); }
+
+function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+}
+
+function ago(date) {
+    if (!date) return 'never';
+    const s = (Date.now() - new Date(date)) / 1000;
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.floor(s / 60) + 'm ago';
+    if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+    return new Date(date).toLocaleDateString();
+}
+
+function iconButton(icon, title, onClick) {
+    const b = el('button', 'mini');
+    b.title = title;
+    b.innerHTML = `<i class="bi ${icon}"></i>`;
+    b.onclick = e => { e.stopPropagation(); onClick(); };
+    return b;
+}
+
+function section(title, ...extra) {
+    const box = el('div', 'git-section');
+    const head = el('div', 'git-title');
+    head.append(el('span', '', title), ...extra);
+    box.appendChild(head);
+    return box;
+}
+
+async function refreshGit() {
+    const plugin = currentPlugin;
+    if (!plugin) return;
+    const request = ++gitState.request;
+    const stale = () => request !== gitState.request || plugin !== currentPlugin;
+    const panel = document.getElementById('git-panel');
+    try {
+        const status = await api('GET', '/git/status' + query({ plugin }));
+        if (stale()) return;
+        document.getElementById('git-count').textContent = status.changes.length || '';
+        document.getElementById('sb-branch').textContent = status.branch;
+        if (gitState.tab !== 'git') return;
+
+        const file = gitState.fileOnly ? currentFile : null;
+        const [log, deleted, trash] = await Promise.all([
+            api('GET', '/git/log' + query({ plugin, source: gitState.source, file })),
+            api('GET', '/git/deleted' + query({ plugin })),
+            api('GET', '/trash')
+        ]);
+        if (stale()) return;
+
+        const message = document.getElementById('commit-msg')?.value || '';
+        const scroll = panel.scrollTop;
+        panel.innerHTML = '';
+        const info = el('div', 'git-info');
+        info.append(el('span', '', '⎇ ' + status.branch), el('span', '', 'Backup: ' + ago(status.lastBackup)));
+        panel.append(info, changesSection(plugin, status.changes, message), historySection(plugin, log));
+        if (deleted.length) panel.appendChild(deletedSection(plugin, deleted));
+        if (trash.length) panel.appendChild(trashSection(trash));
+        panel.scrollTop = scroll;
+    } catch(e) {
+        if (stale()) return;
+        document.getElementById('git-count').textContent = '';
+        panel.innerHTML = '';
+        panel.appendChild(el('div', 'git-empty', 'Git error: ' + e.message));
+    }
+}
+
+function changesSection(plugin, changes, message) {
+    const box = section(`Changes (${changes.length})`);
+    if (!changes.length) { box.appendChild(el('div', 'git-empty', 'Everything is committed')); return box; }
+    changes.forEach(c => {
+        const row = el('div', 'git-row');
+        const check = el('input');
+        check.type = 'checkbox';
+        check.checked = !gitState.unchecked.has(plugin + '/' + c.file);
+        check.onclick = e => e.stopPropagation();
+        check.onchange = () => gitState.unchecked[check.checked ? 'delete' : 'add'](plugin + '/' + c.file);
+        const name = el('span', 'grow', c.file);
+        name.title = c.file;
+        row.onclick = () => showDiff(plugin, c.file);
+        row.append(check, el('span', 'st st-' + c.status, c.status), name,
+            iconButton('bi-arrow-counterclockwise', 'Discard changes', () => discardFile(plugin, c)));
+        box.appendChild(row);
+    });
+    const input = el('textarea');
+    input.id = 'commit-msg';
+    input.rows = 1;
+    input.placeholder = 'Commit message';
+    input.value = message;
+    const commit = button('Commit selected', () => commitSelected(plugin, changes), 'tbtn primary');
+    commit.id = 'commit-btn';
+    box.append(input, commit);
+    return box;
+}
+
+function historySection(plugin, log) {
+    const tab = (source, label, title) => {
+        const b = button(label, () => { gitState.source = source; gitState.expanded = null; refreshGit(); },
+            'mini' + (gitState.source === source ? ' on' : ''));
+        b.title = title;
+        return b;
+    };
+    const only = button('This file', () => { gitState.fileOnly = !gitState.fileOnly; refreshGit(); },
+        'mini' + (gitState.fileOnly ? ' on' : ''));
+    only.title = 'Show history of the open file only';
+    const tabs = el('span');
+    tabs.append(tab('commits', 'Commits', 'Commits you made'), tab('backups', 'Backups', 'Automatic snapshots'), only);
+    const box = section('History', tabs);
+    if (!log.length) box.appendChild(el('div', 'git-empty', 'No history yet'));
+    log.forEach(entry => {
+        const row = el('div', 'git-row');
+        const label = el('span', 'grow', entry.subject);
+        row.title = `${entry.subject}\n${entry.short} · ${entry.author} · ${new Date(entry.date).toLocaleString()}`;
+        const files = el('div');
+        row.append(label, el('span', 'git-sub', ago(entry.date)));
+        row.onclick = async () => {
+            if (files.childElementCount) { files.innerHTML = ''; gitState.expanded = null; return; }
+            gitState.expanded = entry.hash;
+            await listCommitFiles(plugin, entry, files);
+        };
+        box.append(row, files);
+        if (gitState.expanded === entry.hash) listCommitFiles(plugin, entry, files);
+    });
+    return box;
+}
+
+async function listCommitFiles(plugin, entry, container) {
+    try {
+        const files = await api('GET', '/git/commit' + query({ plugin, rev: entry.hash }));
+        container.innerHTML = '';
+        if (!files.length) container.appendChild(el('div', 'git-empty', 'No files changed'));
+        files.forEach(f => {
+            const row = el('div', 'git-row child');
+            const name = el('span', 'grow', f.file);
+            name.title = f.file;
+            const restore = () => restoreFile(plugin, f.file, entry.hash, f.status === 'D'
+                ? 'as it was before it was deleted' : `from ${entry.short}`);
+            row.onclick = () => showDiff(plugin, f.file, entry.hash, restore);
+            row.append(el('span', 'st st-' + f.status, f.status), name,
+                iconButton('bi-clock-history', 'Restore this version', restore));
+            container.appendChild(row);
+        });
+    } catch(e) {
+        showStatus('Error: ' + e.message, 'error');
+    }
+}
+
+function deletedSection(plugin, deleted) {
+    const box = section(`Deleted files (${deleted.length})`);
+    deleted.forEach(d => {
+        const row = el('div', 'git-row');
+        const name = el('span', 'grow', d.file);
+        name.title = d.file;
+        row.append(el('span', 'st st-D', 'D'), name, el('span', 'git-sub', ago(d.date)),
+            iconButton('bi-arrow-counterclockwise', 'Restore file', () => restoreFile(plugin, d.file, d.rev, 'as it was before deletion')));
+        box.appendChild(row);
+    });
+    return box;
+}
+
+function trashSection(trash) {
+    const box = section(`Deleted plugins (${trash.length})`);
+    trash.forEach(t => {
+        const row = el('div', 'git-row');
+        row.append(el('span', 'grow', t.plugin), el('span', 'git-sub', ago(t.deletedAt)),
+            iconButton('bi-arrow-counterclockwise', 'Restore plugin', async () => {
+                try {
+                    const d = await api('POST', '/trash/restore', { id: t.id });
+                    await loadPlugins();
+                    showStatus(d.loadError ? `Restored, but it failed to load: ${d.loadError}` : `Plugin "${t.plugin}" restored ✓`, d.loadError ? 'error' : 'ok');
+                } catch(e) { alert('Restore failed: ' + e.message); }
+            }));
+        box.appendChild(row);
+    });
+    return box;
+}
+
+async function showDiff(plugin, file, rev, restore) {
+    try {
+        const d = await api('GET', '/git/diff' + query({ plugin, file, rev }));
+        if (d.binary) return showStatus('Binary file: no text diff available', 'warn');
+        const title = rev ? `${file} @ ${rev.slice(0, 7)} (before ↔ after)`
+            : `${file} (last commit ↔ ${d.deleted ? 'deleted' : 'saved'})`;
+        openDiff(title, file, d.original, d.modified, restore ? { label: 'Restore this version', run: restore } : null);
+    } catch(e) {
+        showStatus('Diff failed: ' + e.message, 'error');
+    }
+}
+
+// Reloads the tree and the editor after git changed files on disk
+async function syncAfterGit(files) {
+    const open = currentFile;
+    closeDiff();
+    await loadPlugins();
+    if (!open || !files.includes(open)) return;
+    const exists = flatten(getSelectedPlugin()?.files || []).includes(open);
+    if (exists) await openFile(open, true);
+    else { closeFile(); renderFileTree(); }
+}
+
+const flatten = nodes => nodes.flatMap(n => n.type === 'dir' ? flatten(n.children) : [n.path]);
+const confirmOpenFile = file => !(unsaved && file === currentFile) || confirm(`"${file}" has unsaved edits which will be lost. Continue?`);
+
+async function restoreFile(plugin, file, rev, from) {
+    if (!confirm(`Restore "${file}" ${from}?\nThe current version is backed up first.`) || !confirmOpenFile(file)) return;
+    try {
+        await api('POST', '/git/restore', { plugin, file, rev });
+        await syncAfterGit([file]);
+        showStatus(`Restored ${file} ✓`, 'ok');
+    } catch(e) { alert('Restore failed: ' + e.message); }
+}
+
+async function discardFile(plugin, change) {
+    const effect = change.status === 'U' || change.status === 'A' ? 'This deletes the new file.' : 'This returns it to the last commit.';
+    if (!confirm(`Discard changes to "${change.file}"?\n${effect} A backup is kept.`) || !confirmOpenFile(change.file)) return;
+    try {
+        await api('POST', '/git/discard', { plugin, files: [change.file] });
+        await syncAfterGit([change.file]);
+        showStatus(`Discarded changes to ${change.file}`, 'ok');
+    } catch(e) { alert('Discard failed: ' + e.message); }
+}
+
+async function commitSelected(plugin, changes) {
+    const files = changes.map(c => c.file).filter(f => !gitState.unchecked.has(plugin + '/' + f));
+    const input = document.getElementById('commit-msg');
+    const message = input.value.trim();
+    if (!files.length) return showStatus('Select at least one file', 'warn');
+    if (!message) { input.focus(); return showStatus('Enter a commit message', 'warn'); }
+    if (unsaved && files.includes(currentFile) && !confirm('Unsaved edits will not be part of this commit. Continue?')) return;
+    const btn = document.getElementById('commit-btn');
+    btn.disabled = true;
+    try {
+        const d = await api('POST', '/git/commit', { plugin, files, message });
+        input.value = '';
+        showStatus(`Committed ${d.hash} ✓`, 'ok');
+        await refreshGit();
+    } catch(e) {
+        alert('Commit failed: ' + e.message);
+        btn.disabled = false;
+    }
+}
+
+// ── Reload module ─────────────────────────────────────────────────────────────
+async function reloadModule() {
+    if (!currentPlugin) return alert('Select a plugin first.');
+    const plugin = currentPlugin;
+    const btn = document.getElementById('btn-reload');
+    btn.disabled = true;
+    try {
+        if (unsaved) {
+            await saveFile();
+            if (unsaved) return; // save failed and already reported
+        }
+        const d = await api('POST', '/reload', { plugin });
+        await loadPlugins();
+        showStatus(`Module "${plugin}" ${d.status} ✓`, 'ok');
+    } catch(e) {
+        showStatus('Reload failed', 'error');
+        alert(`Reload failed, so the previous version is still running.\n\n${e.message}`);
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+// ── Restart ───────────────────────────────────────────────────────────────────
+async function restartServer() {
+    if (!confirm('Restart the server? Active connections will drop for a few seconds.')) return;
+    try { await api('POST', '/restart'); } catch(e) {}
+    showStatus('Restarting… refresh in 3s', 'warn');
+    setTimeout(() => window.location.reload(), 3500);
+}
+
+// ── Resizable side panels ────────────────────────────────────────────────────
+// direction: 1 when dragging right widens the panel, -1 when dragging left does
+function makeResizable({ panelId, handleId, storageKey, min, direction }) {
+    const panel = document.getElementById(panelId);
+    const handle = document.getElementById(handleId);
+    let drag = null;
+
+    // At most half the window, and always leave room for the editor
+    function setWidth(width) {
+        const others = ['sidebar', 'ai-panel'].filter(id => id !== panelId)
+            .reduce((sum, id) => sum + document.getElementById(id).offsetWidth, 0);
+        const max = Math.max(min, Math.min(window.innerWidth * 0.5, window.innerWidth - others - 250));
+        panel.style.width = Math.round(Math.min(max, Math.max(min, width))) + 'px';
+    }
+    function remember() {
+        try { localStorage.setItem(storageKey, parseInt(panel.style.width)); } catch(e) {}
+    }
+    try {
+        const saved = parseInt(localStorage.getItem(storageKey));
+        if (saved) panel.style.width = Math.max(min, saved) + 'px'; // CSS caps it to the window
+    } catch(e) {}
+
+    handle.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        drag = { x: e.clientX, width: panel.offsetWidth, moved: false };
+        handle.setPointerCapture(e.pointerId);
+        handle.classList.add('dragging');
+        document.body.classList.add('resizing');
+    });
+    handle.addEventListener('pointermove', e => {
+        if (!drag || (!drag.moved && e.clientX === drag.x)) return;
+        drag.moved = true;
+        setWidth(drag.width + direction * (e.clientX - drag.x));
+    });
+    // Fires on release and also if the drag is cancelled
+    handle.addEventListener('lostpointercapture', () => {
+        if (drag?.moved) remember();
+        drag = null;
+        handle.classList.remove('dragging');
+        document.body.classList.remove('resizing');
+    });
+    handle.addEventListener('dblclick', () => {
+        panel.style.width = '';
+        try { localStorage.removeItem(storageKey); } catch(e) {}
+    });
+    handle.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        setWidth(panel.offsetWidth + direction * (e.key === 'ArrowLeft' ? -10 : 10));
+        remember();
+    });
+}
+
+// A chosen sidebar width applies to both tabs; without one, each tab uses its default
+makeResizable({ panelId: 'sidebar', handleId: 'sidebar-resizer', storageKey: 'devide_sidebar_width', min: 160, direction: 1 });
+makeResizable({ panelId: 'ai-panel', handleId: 'ai-resizer', storageKey: 'devide_ai_width', min: 280, direction: -1 });
+
+// ── Status ────────────────────────────────────────────────────────────────────
+let statusTimer = null;
+function showStatus(msg, type) {
+    const el = document.getElementById('save-status');
+    el.textContent = msg;
+    el.style.color = type === 'error' ? 'var(--red)' : type === 'warn' ? 'var(--yellow)' : 'var(--green)';
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => { el.textContent = ''; }, 4000);
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+(async function init() {
+    if (!TOKEN) { window.location.href = '/?error=unauthorized'; return; }
+    try {
+        const me = await fetch('/auth/me', { headers: ah() }).then(r => r.json());
+        if (!me.roles?.includes('admin')) throw new Error('Admin access required');
+        document.getElementById('sb-user').textContent = me.username;
+        const session = readSession();
+        await loadPlugins();
+        await restoreSession(session);
+    } catch(e) {
+        document.body.innerHTML = `<div style="padding:40px;color:var(--red);font-family:monospace">Access denied: ${e.message}<br><a href="/" style="color:var(--blue)">← Home</a></div>`;
+    }
+})();
+</script>
+</body>
+</html>
