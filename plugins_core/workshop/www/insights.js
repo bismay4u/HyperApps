@@ -10,7 +10,7 @@ const when = r => new Date(r.ts).toLocaleString([], { dateStyle: 'medium', timeS
 
 function detail(r) {
     const version = presetOf(r.preset)?.versions.find(v => v.version === r.version);
-    const rows = [['When', when(r)], ['Stage', r.stage || 'Build'], ['User', r.user], ['App', r.app], ['AI', r.engine], ['Preset', `${presetName(r)}, prompt v${r.version}`], r.cost && ['Cost', usd(r.cost)],
+    const rows = [['When', when(r)], ['Stage', r.stage || 'Build'], ['User', r.user], ['App', r.app], ['AI', r.engine], ['Preset', `${presetName(r)}, prompt v${r.version}`], r.cost && ['Cost', usd(r.cost)], r.tokens && ['Tokens', `${r.tokens.in.toLocaleString()} in (${r.tokens.cached.toLocaleString()} from cache, ${r.tokens.written.toLocaleString()} saved to it), ${r.tokens.out.toLocaleString()} out`],
         ['Asked', r.asked], ['Reply', r.reply || '…'], ['Outcome', outcomeOf(r)[0]], r.wrong && ['Feedback', [r.wrong.reason, r.wrong.note].filter(Boolean).join(': ')],
         r.correctionOf && ['Corrects', '#' + r.correctionOf], version && ['Prompt', version.prompt]].filter(Boolean);
     modal(h('h2', null, 'Turn #' + r.id), h('dl', null, rows.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
@@ -33,12 +33,12 @@ function buildLog() {
             choose('engine', 'AI', [['', 'All AI'], ...[...new Set(LOG.map(r => r.engine))].map(e => [e, e])]),
             h('label', { class: 'chip' }, h('input', { type: 'checkbox', checked: filters.only, onchange: e => { filters.only = e.target.checked; render(); } }), ' Only corrections')),
         h('div', { class: 'card table' }, h('table', null,
-            h('thead', null, h('tr', null, ['#', 'When', 'User · app', 'Stage', 'Asked', 'Preset', 'AI', 'Outcome'].map(t => h('th', null, t)))),
+            h('thead', null, h('tr', null, ['#', 'When', 'User · app', 'Stage', 'Asked', 'Preset', 'AI', 'Tokens in / out', 'Outcome'].map(t => h('th', null, t)))),
             h('tbody', null, rows.map(r => h('tr', { tabIndex: 0, onclick: () => detail(r), onkeydown: e => { if (e.key === 'Enter') detail(r); } },
                 h('td', null, r.id), h('td', { class: 'muted' }, when(r)), h('td', null, r.user, h('div', { class: 'muted' }, r.app)),
                 h('td', null, r.stage || 'Build'),
                 h('td', { class: 'said' }, r.asked, r.correctionOf && h('div', { class: 'muted' }, 'corrects #' + r.correctionOf)),
-                h('td', null, `${presetName(r)} v${r.version}`), h('td', null, r.engine), h('td', null, pill(...outcomeOf(r)))))))))];
+                h('td', null, `${presetName(r)} v${r.version}`), h('td', null, r.engine), h('td', { class: 'muted' }, r.tokens ? `${r.tokens.in.toLocaleString()} / ${r.tokens.out.toLocaleString()}` : '–'), h('td', null, pill(...outcomeOf(r)))))))))];
 }
 
 function presetsPage() {
@@ -67,6 +67,7 @@ function presetsPage() {
             h('div', { class: 'card editor' },
                 h('label', { class: 'stack' }, 'Name', name), h('label', { class: 'stack' }, 'System prompt', prompt), h('label', { class: 'stack' }, 'Change note', note),
                 h('div', { class: 'row' }, button('Save new version', save, 'primary'), button('See its corrections', () => { Object.assign(filters, { preset: current.id, engine: '', only: true }); location.hash = 'log'; })),
+                referencesSection(current.id),
                 h('table', null, h('thead', null, h('tr', null, ['Version', 'Change', 'Turns', 'Corrected'].map(t => h('th', null, t)))),
                     h('tbody', null, [...current.versions].reverse().map(v => {
                         const used = LOG.filter(r => r.preset === current.id && r.version === v.version);
@@ -139,3 +140,57 @@ const templatesPage = () => setupPage('templates', 'Templates', 'A template fill
             h('label', { class: 'stack' }, 'Preset', under(item)),
             h('div', null, button('Remove template', () => { draft.templates.splice(draft.templates.indexOf(item), 1); render(); }, 'small'))))),
     h('div', null, button('Add template', () => { draft.templates.push({ preset: PRESETS[0]?.id, name: '', goal: '', open: true }); render(); }, 'small'))]);
+
+// Files and web pages the AI reads with a preset. Redrawn alone, so unsaved
+// changes to the prompt above are not lost.
+function referencesSection(presetId) {
+    const box = h('div', { class: 'editor references' });
+    let busy = false;
+    const url = h('input', { type: 'url', placeholder: 'https://…', 'aria-label': 'Link to fetch', onkeydown: e => { if (e.key === 'Enter') addLink(); } });
+    const run = async (method, path, body, done) => {
+        if (busy) return false;
+        busy = true;
+        draw();
+        let ok = false;
+        try {
+            PRESETS = (await api(method, `/presets/${presetId}${path}`, body)).presets;
+            ok = true;
+            if (done) toast(done);
+        } catch (e) { toast(e.message, true); }
+        busy = false;
+        draw();
+        return ok;
+    };
+    const addLink = async () => {
+        const address = url.value.trim();
+        if (address && await run('POST', '/links', { url: address }, 'Fetched and saved')) url.value = '';
+    };
+    const picker = filePicker('.txt,.md,.markdown', async found => {
+        for (const file of found) await run('POST', '/files?name=' + encodeURIComponent(file.name), new Blob([file], { type: 'application/octet-stream' }), file.name + ' added');
+    });
+    const view = async item => {
+        try {
+            const { text } = await api('GET', `/presets/${presetId}/references/${item.id}`);
+            modal(h('h2', null, item.name), h('textarea', { rows: 18, readOnly: true, value: text, 'aria-label': 'Stored text' }),
+                h('div', { class: 'row end' }, button('Close', () => dialog.close(), 'primary')));
+        } catch (e) { toast(e.message, true); }
+    };
+    function draw() {
+        const items = presetOf(presetId)?.references || [];
+        const total = items.reduce((sum, r) => sum + r.chars, 0);
+        box.replaceChildren(
+            h('h2', null, 'Reference material'),
+            h('p', { class: 'muted' }, 'Text the AI reads with every request under this preset: standards, wording, facts. A link is fetched once and kept; use Fetch again when the page changes.'),
+            ...items.map(item => h('div', { class: 'reference' },
+                h('div', null, h('strong', null, item.url || item.name),
+                    h('small', { class: 'muted' }, `${item.kind === 'link' ? 'Link' : 'File'} · ${item.chars.toLocaleString()} characters · ${new Date(item.added).toLocaleDateString()}`)),
+                h('div', { class: 'row' }, button('View', () => view(item), 'small'),
+                    item.kind === 'link' && button('Fetch again', () => run('POST', `/references/${item.id}/refresh`, undefined, 'Updated'), 'small'),
+                    iconButton('trash', 'Remove ' + item.name, () => run('DELETE', '/references/' + item.id), 'small')))),
+            total > 60000 && h('p', { class: 'problem' }, `Only the first 60,000 characters reach the AI; there are ${total.toLocaleString()}.`),
+            h('div', { class: 'row' }, button('Add .txt or .md file', () => picker.click(), 'small'), picker),
+            h('div', { class: 'link-add' }, url, button(busy ? 'Working…' : 'Fetch link', addLink, 'small')));
+    }
+    draw();
+    return box;
+}

@@ -289,3 +289,9 @@ div.problem { max-width: 720px; margin: 0 auto 16px; padding: 10px 14px; border:
 @media (max-width: 700px) { .upload { grid-template-columns: 1fr; } }
 .issues { flex: none; max-height: 30%; overflow-y: auto; padding: 10px 14px; border: 1px solid #fecdd3; border-radius: 12px; background: var(--bad-bg); color: var(--bad); font-size: .82rem; }
 .issues ul { margin: 6px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+.references { border-top: 1px solid var(--line); padding-top: 14px; }
+.reference { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.reference > div:first-child { min-width: 0; flex: 1; }
+.reference strong { display: block; overflow-wrap: anywhere; font-size: .86rem; }
+.link-add { display: flex; gap: 8px; }
+.link-add input { flex: 1; min-width: 0; }

@@ -4,6 +4,7 @@ const builder = require('./lib/builder');
 const uploads = require('./lib/uploads');
 const { publish, takenNames, newName } = require('./lib/publish');
 const preview = require('./lib/preview');
+const references = require('./lib/references');
 const config = require('./plugin.json');
 
 const { fail, hash } = store;
@@ -122,11 +123,13 @@ module.exports = function(basePath, app, { ai }) {
         jobs.set(a.id, { step: exploring ? 'Thinking it through' : a.files['www/index.html'] ? 'Changing your app' : 'Building your first version' });
 
         const started = Date.now();
-        const input = { app: { ...a, messages: a.messages.slice(0, -1) }, text, preset: chosen, user: user.username, model: engine.id, vision: engine.engine === 'Claude' };
+        const input = { app: { ...a, messages: a.messages.slice(0, -1) }, text, preset: chosen, user: user.username, model: engine.id, types: store.settings().docTypes, vision: engine.engine === 'Claude' };
         (async () => {
             let done, problem;
             const onPart = part => jobs.set(a.id, { step: `A large change: writing part ${part}` });
-            try { done = await (exploring ? builder.explore(ai, input) : builder.build(ai, { ...input, onPart })); }
+            const only = builder.documentsAsked(text, input.types);
+            try { done = only.length ? { documents: only, reply: '', changed: [], options: [], brief: {}, cost: 0 }
+                : await (exploring ? builder.explore(ai, input) : builder.build(ai, { ...input, onPart })); }
             catch (e) { problem = e.message; }
             jobs.delete(a.id);
             let fresh;
@@ -139,25 +142,30 @@ module.exports = function(basePath, app, { ai }) {
                 store.updateLog(record.id, { failed: true, reply, seconds });
             } else {
                 if (done.unseen?.length) done.reply += `\n\nNote: ${engine.engine} cannot see ${done.unseen.join(', ')}. Choose Claude to use ${done.unseen.length > 1 ? 'them' : 'it'}.`;
+                // Asked for documents only: say what is happening instead of the AI's own words
+                if (done.documents?.length && (exploring || !done.changed.length)) done.reply = 'Sure. I am writing the documents now.';
                 const message = { who: 'ai', text: done.reply, logId: record.id };
                 if (exploring) {
                     Object.assign(fresh.brief, done.brief);
-                    if (done.options.length) message.options = [...done.options, 'Not sure, suggest something'];
+                    if (done.options.length && !done.documents.length) message.options = [...done.options, 'Not sure, suggest something'];
                     if (done.ready) message.ready = true;
                     if (done.name && !fresh.named) fresh.name = done.name;
                 } else if (done.changed.length) {
                     fresh.history = [...fresh.history, { files: fresh.files, logId: record.id }].slice(-KEEP_UNDO);
                     fresh.files = done.files;
+                    fresh.recent = done.recent;
                 }
                 fresh.messages[at] = message;
-                store.updateLog(record.id, { reply: done.reply, seconds, cost: done.cost, app: fresh.name });
+                store.updateLog(record.id, { reply: done.reply, seconds, cost: done.cost, tokens: done.tokens, app: fresh.name });
             }
             store.saveApp(fresh);
+            if (done?.documents?.length) writeDocument(fresh, user, engine, done.documents, true);
         })().catch(e => { jobs.delete(a.id); console.error('[workshop] turn failed :', e); });
     }
 
     // A document is written after the ones it is based on
-    function writeDocument(a, user, engine, typeId) {
+    // "report" is given when the chat asked: the chat then shows progress and the outcome
+    function writeDocument(a, user, engine, typeIds, report) {
         const { docTypes } = store.settings();
         const order = [];
         const add = id => {
@@ -166,35 +174,49 @@ module.exports = function(basePath, app, { ai }) {
             type.needs.filter(n => !a.docs?.[n]).forEach(add);
             order.push(type);
         };
-        add(typeId);
+        // What others are based on first
+        [...typeIds].sort((x, y) => docTypes.findIndex(t => t.id === x) - docTypes.findIndex(t => t.id === y)).forEach(add);
         if (!order.length) throw fail('Unknown document type', 404);
         const chosen = preset(a.preset);
         delete a.docError;
+        if (report) a.messages.push({ who: 'ai', pending: true });
         store.saveApp(a);
-        jobs.set(a.id, { step: 'Writing', doc: order[0].id });
+        const progress = (type, at) => jobs.set(a.id, { step: report ? `Writing ${type.name} (${at + 1} of ${order.length})` : 'Writing', doc: type.id });
+        progress(order[0], 0);
         (async () => {
-            for (const type of order) {
-                jobs.set(a.id, { step: 'Writing', doc: type.id });
+            const written = [];
+            let problem;
+            for (const [at, type] of order.entries()) {
+                progress(type, at);
                 const started = Date.now();
                 const record = store.addLog({ user: user.username, app: a.name, appId: a.id, preset: a.preset, version: chosen.version,
                     engine: engine.name, model: engine.id, asked: `Write the ${type.name}`, reply: '', stage: 'Document' });
                 try {
-                    const written = await builder.document(ai, { app: store.getApp(a.id), type, types: docTypes, user: user.username, model: engine.id, vision: engine.engine === 'Claude' });
+                    const result = await builder.document(ai, { app: store.getApp(a.id), type, types: docTypes, preset: chosen, user: user.username, model: engine.id, vision: engine.engine === 'Claude' });
                     const fresh = store.getApp(a.id);
                     const old = fresh.docs?.[type.id];
-                    (fresh.docs ||= {})[type.id] = { text: written.text, previous: old?.text, version: (old?.version || 0) + 1, logId: record.id };
+                    (fresh.docs ||= {})[type.id] = { text: result.text, previous: old?.text, version: (old?.version || 0) + 1, logId: record.id };
                     fresh.docs[type.id].basis = basis(fresh, type);
                     store.saveApp(fresh);
-                    store.updateLog(record.id, { reply: `${type.name} written`, seconds: Math.round((Date.now() - started) / 1000), cost: written.cost });
+                    store.updateLog(record.id, { reply: `${type.name} written`, seconds: Math.round((Date.now() - started) / 1000), cost: result.cost, tokens: result.tokens });
+                    written.push(type);
                 } catch (e) {
                     store.updateLog(record.id, { failed: true, reply: e.message });
-                    const fresh = store.getApp(a.id);
-                    fresh.docError = `${type.name} was not written: ${e.message}`;
-                    store.saveApp(fresh);
+                    problem = `${type.name} was not written: ${e.message}`;
                     break;
                 }
             }
             jobs.delete(a.id);
+            const fresh = store.getApp(a.id);
+            if (report) {
+                fresh.messages = fresh.messages.filter(m => !(m.pending && !m.logId));
+                const done = written.map(t => t.name).join(', ');
+                fresh.messages.push({ who: 'ai', text: [done && `Written: ${done}. You can read and edit them under Documents.`, problem].filter(Boolean).join(' '),
+                    ...(written.length && { docs: written.map(t => t.id) }),
+                    // Still exploring: keep the way to start building in reach
+                    ...(fresh.phase === 'explore' && fresh.brief.goal && { ready: true }) });
+            } else if (problem) fresh.docError = problem;
+            store.saveApp(fresh);
         })().catch(e => { jobs.delete(a.id); console.error('[workshop] document failed :', e); });
     }
 
@@ -221,7 +243,7 @@ module.exports = function(basePath, app, { ai }) {
         const profile = data?.profiles.workshop;
         return {
             user: req.user.username, admin, engines: ais.list, problem: ais.problem, roles,
-            presets: admin ? settings.presets : settings.presets.map(({ versions, ...p }) => p),
+            presets: admin ? settings.presets : settings.presets.map(({ versions, references, ...p }) => p),
             docTypes: settings.docTypes, samples: settings.samples,
             apps: store.listApps().filter(a => canSee(a, req.user)).sort((a, b) => b.updated.localeCompare(a.updated)).map(a => summary(a, req.user)),
             taken: usedNames(),
@@ -345,7 +367,7 @@ module.exports = function(basePath, app, { ai }) {
     app.post(basePath + '/apps/:id/docs/:type', handle(req => {
         const a = ownApp(req);
         idle(a);
-        writeDocument(a, req.user, engineFor(req.user, req.body?.model), req.params.type);
+        writeDocument(a, req.user, engineFor(req.user, req.body?.model), [req.params.type]);
         return view(store.getApp(a.id), req.user);
     }));
 
@@ -439,6 +461,32 @@ module.exports = function(basePath, app, { ai }) {
         store.saveSettings(settings);
         return { samples: settings.samples };
     }, true));
+
+    // ── Reference material of a preset ────────────────────────────────────────
+    // Settings are read again after any waiting, so nothing saved meanwhile is lost
+    const presetById = (settings, id) => {
+        const p = settings.presets.find(p => p.id === id);
+        if (!p) throw fail('Preset not found', 404);
+        return p;
+    };
+    const attach = async (id, edit) => {
+        const made = { references: [...(presetById(store.settings(), id).references || [])].map(r => ({ ...r })) };
+        const before = new Set(made.references.map(r => r.id));
+        await edit(made);
+        const settings = store.settings();
+        const p = presetById(settings, id);
+        const after = new Map(made.references.map(r => [r.id, r]));
+        p.references = [...(p.references || []).filter(r => !before.has(r.id) || after.has(r.id)).map(r => after.get(r.id) || r),
+            ...made.references.filter(r => !before.has(r.id))];
+        store.saveSettings(settings);
+        return { presets: settings.presets };
+    };
+    const [adminIn, receiveText] = handle(req => attach(req.params.id, p => references.addFile(p, req.query.name, req.body)), true);
+    app.post(basePath + '/presets/:id/files', adminIn, express.raw({ type: 'application/octet-stream', limit: '300kb' }), receiveText);
+    app.post(basePath + '/presets/:id/links', handle(req => attach(req.params.id, p => references.addLink(p, req.body?.url)), true));
+    app.post(basePath + '/presets/:id/references/:ref/refresh', handle(req => attach(req.params.id, p => references.refresh(p, req.params.ref)), true));
+    app.delete(basePath + '/presets/:id/references/:ref', handle(req => attach(req.params.id, p => references.remove(p, req.params.ref)), true));
+    app.get(basePath + '/presets/:id/references/:ref', handle(req => ({ text: references.textOf(references.find(presetById(store.settings(), req.params.id), req.params.ref)) }), true));
 
     app.post(basePath + '/doctypes', handle(req => {
         const { id, name, hint, instructions, needs, required } = req.body || {};

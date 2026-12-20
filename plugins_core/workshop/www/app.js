@@ -307,6 +307,7 @@ function message(app, m) {
     }
     return h('div', { class: 'msg ai' + (record?.undone ? ' undone' : '') }, h('div', { class: 'text' }, m.text),
         latestTurn && m.options && h('div', { class: 'presets' }, m.options.map(o => h('button', { type: 'button', class: 'chip', onclick: () => send(app, o) }, o))),
+        m.docs && h('div', { class: 'ready' }, button('Open Documents', () => { Object.assign(state, { view: 'docs', doc: m.docs[0], show: 'preview' }); render(); })),
         latestTurn && m.ready && app.phase === 'explore' && h('div', { class: 'ready' },
             h('button', { type: 'button', class: 'btn primary', disabled: app.busy || !app.brief.goal?.trim(), onclick: () => startBuilding(app) }, 'Build the app now'),
             button('Review brief', () => { state.view = 'brief'; state.show = 'preview'; render(); })),
