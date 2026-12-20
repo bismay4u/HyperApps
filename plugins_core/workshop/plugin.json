@@ -1,0 +1,9 @@
+{
+    "name": "Workshop",
+    "description": "Describe a small app and build it with AI",
+    "icon": "🛠️",
+    "color": "purple",
+    "group": "Developer Tools",
+    "author": "Bismay M.",
+    "roles": ["admin", "developer", "developer2"]
+}
