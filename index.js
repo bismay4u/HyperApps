@@ -45,6 +45,8 @@ require("./api/secrets.js");
 require("./api/mailer.js");
 require("./api/activity.js");
 require("./api/aicore.js");
+require("./api/cache.js");
+require("./api/jobs.js");
 require("./api/addons.js")(appServer);
 require("./api/pluginAccess.js")(appServer);
 

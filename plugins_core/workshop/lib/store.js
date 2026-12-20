@@ -19,8 +19,9 @@ function readJSON(file, fallback) {
 }
 function writeJSON(file, data) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file + '.tmp', JSON.stringify(data, null, 1));
-    fs.renameSync(file + '.tmp', file);
+    const temp = `${file}.${process.pid}.tmp`; // several instances may be writing
+    fs.writeFileSync(temp, JSON.stringify(data, null, 1));
+    fs.renameSync(temp, file);
 }
 
 // ── Settings ──────────────────────────────────────────────────────────────────
@@ -89,25 +90,48 @@ const listApps = () => fs.existsSync(APPS)
 const deleteApp = id => fs.rmSync(appFile(id), { force: true });
 
 // ── Build log ─────────────────────────────────────────────────────────────────
-let cache = null;
-const log = () => cache || (cache = readJSON(LOG_FILE, { next: 1, entries: [] }));
+// Shared by all instances: read again when another has written it, and changed
+// only while holding a lock file
+let cache = null, seen = '';
+function log() {
+    let stamp = '';
+    try { const s = fs.statSync(LOG_FILE); stamp = `${s.ino}:${s.mtimeMs}:${s.size}`; } catch (e) {}
+    if (!cache || stamp !== seen) [cache, seen] = [readJSON(LOG_FILE, { next: 1, entries: [] }), stamp];
+    return cache;
+}
+const pause = new Int32Array(new SharedArrayBuffer(4));
+function holdingLog(change) {
+    const lock = LOG_FILE + '.lock';
+    fs.mkdirSync(DIR, { recursive: true });
+    for (;;) {
+        try { fs.closeSync(fs.openSync(lock, 'wx')); break; }
+        catch (e) {
+            if (e.code !== 'EEXIST') throw e;
+            // Left behind by an instance that died
+            try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch (gone) {}
+            Atomics.wait(pause, 0, 0, 5);
+        }
+    }
+    try { return change(); } finally { fs.rmSync(lock, { force: true }); }
+}
 function persistLog() {
     const oldest = new Date(Date.now() - LOG_DAYS * 86400000).toISOString();
     log().entries = log().entries.filter(e => e.ts >= oldest);
     writeJSON(LOG_FILE, log());
 }
-function addLog(entry) {
-    const full = { id: log().next++, ts: new Date().toISOString(), ...entry };
-    log().entries.push(full);
+const addLog = entry => holdingLog(() => {
+    const data = log();
+    const full = { id: data.next++, ts: new Date().toISOString(), ...entry };
+    data.entries.push(full);
     persistLog();
     return full;
-}
+});
 const getLog = id => log().entries.find(e => e.id === id);
-function updateLog(id, changes) {
+const updateLog = (id, changes) => holdingLog(() => {
     const entry = getLog(id);
     if (!entry) return;
     Object.assign(entry, changes);
     persistLog();
-}
+});
 
 module.exports = { fail, newId, hash, settings, saveSettings, COMMON, getApp, saveApp, listApps, deleteApp, addLog, getLog, updateLog, logEntries: () => log().entries };

@@ -12,9 +12,18 @@ const KEEP_UNDO = 15;
 const ICONS = { form: '📝', calc: '🧮', list: '✅', dash: '📊', free: '✨' };
 const clip = (text, max) => String(text || '').trim().slice(0, max);
 
-module.exports = function(basePath, app, { ai }) {
-    // Work in progress: app id -> { step, doc }. One job per app at a time.
-    const jobs = new Map();
+module.exports = function(basePath, app, { ai, jobs }) {
+    // One background job for each app at a time. Publishing is done while the
+    // person waits, so it holds a lock instead. Both count across instances.
+    const publishing = new Set(); // in this instance, for reloads
+    jobs.limit(3); // AI requests running at once; the rest wait their turn
+    const jobOf = async id => {
+        if (await jobs.locked(`publish:${id}`)) return { step: 'Publishing' };
+        const job = await jobs.get(id);
+        if (!job || job.state === 'done' || job.state === 'failed') return null;
+        // A job that can start does so at once, so only say "waiting" after a moment
+        return job.state === 'queued' && Date.now() - job.at > 1000 ? { ...job.progress, step: 'Waiting for its turn' } : job.progress || {};
+    };
 
     const allowed = user => {
         const roles = getEffectiveRoles('workshop', config.roles);
@@ -66,8 +75,17 @@ module.exports = function(basePath, app, { ai }) {
         if (a.owner !== req.user.username) throw fail('Only the person who made this app can change it', 403);
         return a;
     }
-    function idle(a) {
-        if (jobs.has(a.id)) throw fail('Wait for the AI to finish', 409);
+    // Runs a change to an app that must not overlap with another, or with the AI
+    async function alone(req, change) {
+        const release = await jobs.lock(`app:${ownApp(req).id}`);
+        if (!release) throw fail('Wait for the AI to finish', 409);
+        try {
+            const a = ownApp(req); // as it is now that nobody else is changing it
+            if (await jobs.active(a.id)) throw fail('Wait for the AI to finish', 409);
+            return await change(a);
+        } finally {
+            await release();
+        }
     }
     const summary = (a, user) => ({
         id: a.id, name: a.name, description: a.description, icon: a.icon, preset: a.preset, phase: a.phase, plugin: a.plugin || '',
@@ -75,13 +93,16 @@ module.exports = function(basePath, app, { ai }) {
         published: Boolean(a.release), changed: !a.release || a.publishedHash !== hash(a.files)
     });
     const basis = (a, type) => hash([a.brief, a.files, type.needs.map(id => a.docs?.[id]?.version)]);
-    function view(a, user) {
-        // A turn that was running when the server restarted will never finish
-        if (!jobs.has(a.id) && a.messages.some(m => m.pending)) {
+    async function view({ id }, user) {
+        // The job is asked first: once it is finished, the app has its answer
+        const job = await jobOf(id);
+        const a = store.getApp(id);
+        // A pending message left without a job will never be answered. A new one
+        // is given time, since its job is added just after the message is saved
+        if (!job && a.messages.some(m => m.pending && !(Date.now() - m.at < 30000))) {
             a.messages = a.messages.map(m => m.pending ? { who: 'error', text: 'This was interrupted. Please try again.', logId: m.logId } : m);
             store.saveApp(a);
         }
-        const job = jobs.get(a.id);
         const types = store.settings().docTypes;
         return {
             ...summary(a, user), brief: a.brief, files: a.files, release: a.release || 0, access: a.access || '', roles: a.roles || [],
@@ -106,7 +127,7 @@ module.exports = function(basePath, app, { ai }) {
         return { ...p, ...p.versions.at(-1) };
     };
 
-    function turn(a, user, engine, text) {
+    async function turn(a, user, engine, text) {
         const chosen = preset(a.preset);
         const exploring = a.phase === 'explore';
         const last = [...a.messages].reverse().find(m => m.logId);
@@ -117,55 +138,59 @@ module.exports = function(basePath, app, { ai }) {
             ...(previous && (previous.undone || previous.wrong || previous.failed) && { correctionOf: previous.id })
         });
         a.messages.forEach(m => { delete m.options; delete m.ready; });
-        a.messages.push({ who: 'you', text }, { who: 'ai', logId: record.id, pending: true });
+        a.messages.push({ who: 'you', text }, { who: 'ai', logId: record.id, pending: true, at: Date.now() });
         a.agent = engine.engine;
         store.saveApp(a);
-        jobs.set(a.id, { step: exploring ? 'Thinking it through' : a.files['www/index.html'] ? 'Changing your app' : 'Building your first version' });
+        await jobs.add('turn', { appId: a.id, username: user.username, engine, text, logId: record.id, exploring },
+            { key: a.id, progress: { step: exploring ? 'Thinking it through' : a.files['www/index.html'] ? 'Changing your app' : 'Building your first version' } });
+    }
 
+    async function runTurn({ appId, username, engine, text, logId, exploring }, job) {
+        let a;
+        try { a = store.getApp(appId); } catch (e) { return; } // deleted meanwhile
+        const user = { username }, record = { id: logId };
+        const chosen = preset(a.preset);
         const started = Date.now();
         const input = { app: { ...a, messages: a.messages.slice(0, -1) }, text, preset: chosen, user: user.username, model: engine.id, types: store.settings().docTypes, vision: engine.engine === 'Claude' };
-        (async () => {
-            let done, problem;
-            const onPart = part => jobs.set(a.id, { step: `A large change: writing part ${part}` });
-            const only = builder.documentsAsked(text, input.types);
-            try { done = only.length ? { documents: only, reply: '', changed: [], options: [], brief: {}, cost: 0 }
-                : await (exploring ? builder.explore(ai, input) : builder.build(ai, { ...input, onPart })); }
-            catch (e) { problem = e.message; }
-            jobs.delete(a.id);
-            let fresh;
-            try { fresh = store.getApp(a.id); } catch (e) { return; } // deleted meanwhile
-            const at = fresh.messages.findIndex(m => m.logId === record.id);
-            const seconds = Math.round((Date.now() - started) / 1000);
-            if (problem) {
-                const reply = `${engine.engine} could not finish this: ${problem} Your app was not changed.`;
-                fresh.messages[at] = { who: 'error', text: reply, logId: record.id, request: text, used: engine.id };
-                store.updateLog(record.id, { failed: true, reply, seconds });
-            } else {
-                if (done.unseen?.length) done.reply += `\n\nNote: ${engine.engine} cannot see ${done.unseen.join(', ')}. Choose Claude to use ${done.unseen.length > 1 ? 'them' : 'it'}.`;
-                // Asked for documents only: say what is happening instead of the AI's own words
-                if (done.documents?.length && (exploring || !done.changed.length)) done.reply = 'Sure. I am writing the documents now.';
-                const message = { who: 'ai', text: done.reply, logId: record.id };
-                if (exploring) {
-                    Object.assign(fresh.brief, done.brief);
-                    if (done.options.length && !done.documents.length) message.options = [...done.options, 'Not sure, suggest something'];
-                    if (done.ready) message.ready = true;
-                    if (done.name && !fresh.named) fresh.name = done.name;
-                } else if (done.changed.length) {
-                    fresh.history = [...fresh.history, { files: fresh.files, logId: record.id }].slice(-KEEP_UNDO);
-                    fresh.files = done.files;
-                    fresh.recent = done.recent;
-                }
-                fresh.messages[at] = message;
-                store.updateLog(record.id, { reply: done.reply, seconds, cost: done.cost, tokens: done.tokens, app: fresh.name });
+        let done, problem;
+        const onPart = part => job.progress({ step: `A large change: writing part ${part}` });
+        const only = builder.documentsAsked(text, input.types);
+        try { done = only.length ? { documents: only, reply: '', changed: [], options: [], brief: {}, cost: 0 }
+            : await (exploring ? builder.explore(ai, input) : builder.build(ai, { ...input, onPart })); }
+        catch (e) { problem = e.message; }
+        let fresh;
+        try { fresh = store.getApp(appId); } catch (e) { return; } // deleted meanwhile
+        const at = fresh.messages.findIndex(m => m.logId === record.id);
+        const seconds = Math.round((Date.now() - started) / 1000);
+        if (problem) {
+            const reply = `${engine.engine} could not finish this: ${problem} Your app was not changed.`;
+            fresh.messages[at] = { who: 'error', text: reply, logId: record.id, request: text, used: engine.id };
+            store.updateLog(record.id, { failed: true, reply, seconds });
+        } else {
+            if (done.unseen?.length) done.reply += `\n\nNote: ${engine.engine} cannot see ${done.unseen.join(', ')}. Choose Claude to use ${done.unseen.length > 1 ? 'them' : 'it'}.`;
+            // Asked for documents only: say what is happening instead of the AI's own words
+            if (done.documents?.length && (exploring || !done.changed.length)) done.reply = 'Sure. I am writing the documents now.';
+            const message = { who: 'ai', text: done.reply, logId: record.id };
+            if (exploring) {
+                Object.assign(fresh.brief, done.brief);
+                if (done.options.length && !done.documents.length) message.options = [...done.options, 'Not sure, suggest something'];
+                if (done.ready) message.ready = true;
+                if (done.name && !fresh.named) fresh.name = done.name;
+            } else if (done.changed.length) {
+                fresh.history = [...fresh.history, { files: fresh.files, logId: record.id }].slice(-KEEP_UNDO);
+                fresh.files = done.files;
+                fresh.recent = done.recent;
             }
-            store.saveApp(fresh);
-            if (done?.documents?.length) writeDocument(fresh, user, engine, done.documents, true);
-        })().catch(e => { jobs.delete(a.id); console.error('[workshop] turn failed :', e); });
+            fresh.messages[at] = message;
+            store.updateLog(record.id, { reply: done.reply, seconds, cost: done.cost, tokens: done.tokens, app: fresh.name });
+        }
+        store.saveApp(fresh);
+        if (done?.documents?.length) await writeDocuments(job, prepareDocuments(fresh, done.documents, true), user, engine, true);
     }
 
     // A document is written after the ones it is based on
     // "report" is given when the chat asked: the chat then shows progress and the outcome
-    function writeDocument(a, user, engine, typeIds, report) {
+    function prepareDocuments(a, typeIds, report) {
         const { docTypes } = store.settings();
         const order = [];
         const add = id => {
@@ -177,48 +202,67 @@ module.exports = function(basePath, app, { ai }) {
         // What others are based on first
         [...typeIds].sort((x, y) => docTypes.findIndex(t => t.id === x) - docTypes.findIndex(t => t.id === y)).forEach(add);
         if (!order.length) throw fail('Unknown document type', 404);
-        const chosen = preset(a.preset);
+        preset(a.preset);
         delete a.docError;
-        if (report) a.messages.push({ who: 'ai', pending: true });
+        if (report) a.messages.push({ who: 'ai', pending: true, at: Date.now() });
         store.saveApp(a);
-        const progress = (type, at) => jobs.set(a.id, { step: report ? `Writing ${type.name} (${at + 1} of ${order.length})` : 'Writing', doc: type.id });
-        progress(order[0], 0);
-        (async () => {
-            const written = [];
-            let problem;
-            for (const [at, type] of order.entries()) {
-                progress(type, at);
-                const started = Date.now();
-                const record = store.addLog({ user: user.username, app: a.name, appId: a.id, preset: a.preset, version: chosen.version,
-                    engine: engine.name, model: engine.id, asked: `Write the ${type.name}`, reply: '', stage: 'Document' });
-                try {
-                    const result = await builder.document(ai, { app: store.getApp(a.id), type, types: docTypes, preset: chosen, user: user.username, model: engine.id, vision: engine.engine === 'Claude' });
-                    const fresh = store.getApp(a.id);
-                    const old = fresh.docs?.[type.id];
-                    (fresh.docs ||= {})[type.id] = { text: result.text, previous: old?.text, version: (old?.version || 0) + 1, logId: record.id };
-                    fresh.docs[type.id].basis = basis(fresh, type);
-                    store.saveApp(fresh);
-                    store.updateLog(record.id, { reply: `${type.name} written`, seconds: Math.round((Date.now() - started) / 1000), cost: result.cost, tokens: result.tokens });
-                    written.push(type);
-                } catch (e) {
-                    store.updateLog(record.id, { failed: true, reply: e.message });
-                    problem = `${type.name} was not written: ${e.message}`;
-                    break;
-                }
-            }
-            jobs.delete(a.id);
-            const fresh = store.getApp(a.id);
-            if (report) {
-                fresh.messages = fresh.messages.filter(m => !(m.pending && !m.logId));
-                const done = written.map(t => t.name).join(', ');
-                fresh.messages.push({ who: 'ai', text: [done && `Written: ${done}. You can read and edit them under Documents.`, problem].filter(Boolean).join(' '),
-                    ...(written.length && { docs: written.map(t => t.id) }),
-                    // Still exploring: keep the way to start building in reach
-                    ...(fresh.phase === 'explore' && fresh.brief.goal && { ready: true }) });
-            } else if (problem) fresh.docError = problem;
-            store.saveApp(fresh);
-        })().catch(e => { jobs.delete(a.id); console.error('[workshop] document failed :', e); });
+        return { appId: a.id, order, progress: documentStep(order, 0, report) };
     }
+    const documentStep = (order, at, report) => ({ step: report ? `Writing ${order[at].name} (${at + 1} of ${order.length})` : 'Writing', doc: order[at].id });
+
+    async function writeDocuments(job, { appId, order }, user, engine, report) {
+        let a;
+        try { a = store.getApp(appId); } catch (e) { return; } // deleted meanwhile
+        const { docTypes } = store.settings();
+        const chosen = preset(a.preset);
+        const written = [];
+        let problem;
+        for (const [at, type] of order.entries()) {
+            job.progress(documentStep(order, at, report));
+            const started = Date.now();
+            const record = store.addLog({ user: user.username, app: a.name, appId: a.id, preset: a.preset, version: chosen.version,
+                engine: engine.name, model: engine.id, asked: `Write the ${type.name}`, reply: '', stage: 'Document' });
+            try {
+                const result = await builder.document(ai, { app: store.getApp(a.id), type, types: docTypes, preset: chosen, user: user.username, model: engine.id, vision: engine.engine === 'Claude' });
+                const fresh = store.getApp(a.id);
+                const old = fresh.docs?.[type.id];
+                (fresh.docs ||= {})[type.id] = { text: result.text, previous: old?.text, version: (old?.version || 0) + 1, logId: record.id };
+                fresh.docs[type.id].basis = basis(fresh, type);
+                store.saveApp(fresh);
+                store.updateLog(record.id, { reply: `${type.name} written`, seconds: Math.round((Date.now() - started) / 1000), cost: result.cost, tokens: result.tokens });
+                written.push(type);
+            } catch (e) {
+                store.updateLog(record.id, { failed: true, reply: e.message });
+                problem = `${type.name} was not written: ${e.message}`;
+                break;
+            }
+        }
+        const fresh = store.getApp(a.id);
+        if (report) {
+            fresh.messages = fresh.messages.filter(m => !(m.pending && !m.logId));
+            const done = written.map(t => t.name).join(', ');
+            fresh.messages.push({ who: 'ai', text: [done && `Written: ${done}. You can read and edit them under Documents.`, problem].filter(Boolean).join(' '),
+                ...(written.length && { docs: written.map(t => t.id) }),
+                // Still exploring: keep the way to start building in reach
+                ...(fresh.phase === 'explore' && fresh.brief.goal && { ready: true }) });
+        } else if (problem) fresh.docError = problem;
+        store.saveApp(fresh);
+    }
+
+    // A job that stopped half way leaves its mark in the chat
+    function interrupted({ appId, logId }) {
+        let a;
+        try { a = store.getApp(appId); } catch (e) { return; }
+        const why = 'This was interrupted. Please try again.';
+        // The turn may have been answered already, with only its documents left
+        if (a.messages.some(m => m.pending && m.logId === logId && logId)) store.updateLog(logId, { failed: true, reply: why });
+        if (!logId) a.docError = why;
+        a.messages = a.messages.filter(m => !(m.pending && !m.logId))
+            .map(m => m.pending ? { who: 'error', text: why, logId: m.logId } : m);
+        store.saveApp(a);
+    }
+    jobs.define('turn', runTurn, { failed: interrupted });
+    jobs.define('documents', (data, job) => writeDocuments(job, data, { username: data.username }, data.engine, false), { failed: interrupted });
 
     // Names already promised to other apps count as used
     const usedNames = () => [...takenNames(), ...store.listApps().map(a => a.plugin).filter(Boolean)];
@@ -280,13 +324,11 @@ module.exports = function(basePath, app, { ai }) {
         return view(a, req.user);
     }));
 
-    app.delete(basePath + '/apps/:id', handle(req => {
-        const a = ownApp(req);
-        idle(a);
+    app.delete(basePath + '/apps/:id', handle(req => alone(req, a => {
         uploads.removeAll(a);
         preview.remove(a);
         store.deleteApp(a.id);
-    }));
+    })));
 
     app.post(basePath + '/apps/:id/copy', handle(req => {
         const a = store.getApp(req.params.id);
@@ -301,36 +343,30 @@ module.exports = function(basePath, app, { ai }) {
         return summary(copy, req.user);
     }));
 
-    app.post(basePath + '/apps/:id/message', handle(req => {
-        const a = ownApp(req);
-        idle(a);
+    app.post(basePath + '/apps/:id/message', handle(req => alone(req, async a => {
         const text = clip(req.body?.text, 4000);
         if (!text) throw fail('Write a message first');
         if (a.phase === 'build') needsName(a);
-        turn(a, req.user, engineFor(req.user, req.body?.model), text);
-        return view(store.getApp(a.id), req.user);
-    }));
+        await turn(a, req.user, engineFor(req.user, req.body?.model), text);
+        return view(a, req.user);
+    })));
 
-    app.post(basePath + '/apps/:id/build', handle(req => {
-        const a = ownApp(req);
-        idle(a);
+    app.post(basePath + '/apps/:id/build', handle(req => alone(req, async a => {
         const missing = store.settings().docTypes.filter(t => t.required && !a.docs?.[t.id]);
         if (missing.length) throw fail('Write first: ' + missing.map(t => t.name).join(', '));
         const engine = engineFor(req.user, req.body?.model);
         preset(a.preset);
         needsName(a);
         a.phase = 'build';
-        turn(a, req.user, engine, 'Start building from the brief.');
-        return view(store.getApp(a.id), req.user);
-    }));
+        await turn(a, req.user, engine, 'Start building from the brief.');
+        return view(a, req.user);
+    })));
 
-    app.post(basePath + '/apps/:id/name', handle(req => {
-        const a = ownApp(req);
-        idle(a);
+    app.post(basePath + '/apps/:id/name', handle(req => alone(req, a => {
         reserve(a, String(req.body?.plugin || ''));
         store.saveApp(a);
         return view(a, req.user);
-    }));
+    })));
 
     // The preview's own calls, answered by the draft's routes.js. Owner only.
     app.use(basePath + '/apps/:id/run', authMiddleware.required, async (req, res) => {
@@ -345,16 +381,14 @@ module.exports = function(basePath, app, { ai }) {
         }
     });
 
-    app.post(basePath + '/apps/:id/undo', handle(req => {
-        const a = ownApp(req);
-        idle(a);
+    app.post(basePath + '/apps/:id/undo', handle(req => alone(req, a => {
         const last = a.history.pop();
         if (!last) throw fail('Nothing to undo');
         a.files = last.files;
         store.updateLog(last.logId, { undone: true });
         store.saveApp(a);
         return view(a, req.user);
-    }));
+    })));
 
     app.post(basePath + '/apps/:id/feedback', handle(req => {
         const a = ownApp(req);
@@ -364,12 +398,12 @@ module.exports = function(basePath, app, { ai }) {
         return view(a, req.user);
     }));
 
-    app.post(basePath + '/apps/:id/docs/:type', handle(req => {
-        const a = ownApp(req);
-        idle(a);
-        writeDocument(a, req.user, engineFor(req.user, req.body?.model), [req.params.type]);
-        return view(store.getApp(a.id), req.user);
-    }));
+    app.post(basePath + '/apps/:id/docs/:type', handle(req => alone(req, async a => {
+        const engine = engineFor(req.user, req.body?.model);
+        const plan = prepareDocuments(a, [req.params.type]);
+        await jobs.add('documents', { ...plan, username: req.user.username, engine }, { key: a.id, progress: plan.progress });
+        return view(a, req.user);
+    })));
 
     app.put(basePath + '/apps/:id/docs/:type', handle(req => {
         const a = ownApp(req);
@@ -416,20 +450,20 @@ module.exports = function(basePath, app, { ai }) {
         }
     });
 
-    app.post(basePath + '/apps/:id/publish', handle(async req => {
-        const a = ownApp(req);
-        idle(a);
-        jobs.set(a.id, { step: 'Publishing' });
+    app.post(basePath + '/apps/:id/publish', handle(req => alone(req, async a => {
+        publishing.add(a.id);
+        const unmark = await jobs.lock(`publish:${a.id}`);
         let warnings;
         try {
             warnings = await publish(a, { ...req.body, description: a.description, icon: a.icon }, req.user.username);
             a.history.forEach(step => store.updateLog(step.logId, { published: true }));
             store.saveApp(a);
         } finally {
-            jobs.delete(a.id);
+            publishing.delete(a.id);
+            await unmark?.();
         }
-        return { ...view(a, req.user), warnings };
-    }));
+        return { ...await view(a, req.user), warnings };
+    })));
 
     // ── Administration ────────────────────────────────────────────────────────
     app.get(basePath + '/log', handle(() => ({ entries: store.logEntries() }), true));
@@ -513,5 +547,5 @@ module.exports = function(basePath, app, { ai }) {
     }, true));
 
     // A reload waits until no AI call is running
-    return { busy: () => jobs.size > 0, dispose: preview.stopAll };
+    return { busy: () => publishing.size > 0 || jobs.busy(), dispose: preview.stopAll };
 };

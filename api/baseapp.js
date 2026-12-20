@@ -122,7 +122,7 @@ function buildPlugin(folder) {
 
     if(fs.existsSync(servicePath)) {
         // A service may return { dispose, busy } to take part in reloads
-        const returned = require(servicePath)('/api/'+folder, router, { ai: AICore.for(folder), mail: Mailer.for(folder) });
+        const returned = require(servicePath)('/api/'+folder, router, { ai: AICore.for(folder), mail: Mailer.for(folder), jobs: Jobs.for(folder), cache: Cache.for(folder) });
         if(returned && typeof returned.then === 'function') {
             returned.catch(err => console.error("ERROR IN PLUGIN SERVICE : ", folder, err));
         } else if(returned) {
@@ -185,6 +185,7 @@ function reloadPlugin(folder) {
     if(isDisabled(folder) || !hasConfig(folder)) {
         if(!current) throw new Error(`Plugin "${folder}" cannot be loaded: no plugin.json, or disabled in this environment`);
         disposePlugin(folder, current);
+        Jobs.for(folder).stop();
         purgeModules(folder);
         LOADED.delete(folder);
         delete PLUGIN_REPO[folder];
@@ -247,6 +248,46 @@ function watchPlugins() {
     }
 }
 
+// With several instances, a reload asked for in one (publishing, Setup, DevIDE)
+// is announced to the others through Redis. File watching cannot be relied on
+// for that: it is off in production.
+const INSTANCE = require('crypto').randomUUID();
+const RELOADS = () => require('./redis').prefix + 'reload';
+
+function announce(folder) {
+    const client = require('./redis')();
+    client?.publish(RELOADS(), JSON.stringify({ from: INSTANCE, folder }))
+        .catch(err => console.warn(`Other instances were not told to reload "${folder}" :`, err.message));
+}
+
+function reloadEverywhere(folder) {
+    const status = reloadPlugin(folder);
+    announce(folder);
+    return status;
+}
+
+function followReloads() {
+    const client = require('./redis')();
+    if(!client) return;
+    const listener = client.duplicate({ maxRetriesPerRequest: null, commandTimeout: undefined });
+    listener.on('error', () => {}); // reported by the shared connection
+    const apply = folder => {
+        try {
+            // Removed there, and never loaded here
+            if(!LOADED.has(folder) && (!hasConfig(folder) || isDisabled(folder))) return;
+            console.log(`Plugin "${folder}" ${reloadPlugin(folder)}`);
+        } catch(err) {
+            if(err.code === 'PLUGIN_BUSY') return setTimeout(() => apply(folder), BUSY_RETRY_DELAY);
+            console.error("ERROR IN RELOADING PLUGIN : ", folder, err);
+        }
+    };
+    listener.on('message', (channel, text) => {
+        const { from, folder } = JSON.parse(text);
+        if(from !== INSTANCE && isValidName(folder)) apply(folder);
+    });
+    listener.subscribe(RELOADS()).catch(err => console.warn('Reloads of other instances are not followed :', err.message));
+}
+
 module.exports = function(app) {
 
     // Core first, so their routes are matched first
@@ -295,11 +336,12 @@ module.exports = function(app) {
     // On by default outside production; PLUGIN_AUTO_RELOAD=true|false overrides
     const setting = process.env.PLUGIN_AUTO_RELOAD;
     if(setting ? setting === "true" : process.env.NODE_ENV !== "production") watchPlugins();
+    followReloads();
 
     console.log("\x1b[34m%s\x1b[0m",`\nApplication/Plugin Initialization Completed with `+Object.keys(PLUGIN_REPO).length+` plugins loaded\n`);
 }
 
-global.reloadPlugin = reloadPlugin;
+global.reloadPlugin = reloadEverywhere;
 global.getCorePluginName = coreName;
 global.PluginState = { disabled: disabledList, set: setSwitchedOff };
 
