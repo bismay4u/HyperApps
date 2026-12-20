@@ -21,37 +21,79 @@ const remove = (what, url, refresh) => ({ text: 'Delete', kind: 'danger', left: 
 } });
 const toolbar = (...items) => h('div', { class: 'toolbar' }, items);
 
+// Shown when adding a provider of a known kind: what to fill in for the person
+const STARTERS = {
+    ollama: { id: 'ollama', name: 'Ollama', type: 'ollama', baseUrl: 'http://localhost:11434',
+        help: 'Runs models on your own machine or network. After saving, you pick from the models it has installed.' },
+    logiksai: { id: 'logiksai', name: 'LogiksAI', type: 'logiksai', baseUrl: 'http://localhost:8888', apiKeyEnv: 'LOGIKSAI_API_KEY',
+        help: 'Your LogiksAI Server. A model here is a persona, such as Coding01. In LogiksAI, turn on allow_system_in_request for the application.' }
+};
+const freeId = base => { let id = base, n = 2; while (config.providers.some(p => p.id === id)) id = base + n++; return id; };
+
+// Lists what an Ollama server has installed, to choose from
+async function findOllamaModels(provider, refresh) {
+    const found = await request('GET', `${API}/providers/${encodeURIComponent(provider.id)}/ollama-models`);
+    const boxes = found.filter(m => m.chat && !m.added).map(m => ({ name: m.name, box: h('input', { type: 'checkbox', checked: true }),
+        label: `${m.name}${m.parameters ? ' · ' + m.parameters : ''}${m.size ? ' · ' + (m.size / 1e9).toFixed(1) + ' GB' : ''}` }));
+    const skipped = found.filter(m => !m.chat).map(m => m.name);
+    drawer({
+        title: `Models on ${provider.name}`, subtitle: 'Tick the ones to add. They cost nothing per token.',
+        content: h('div', null,
+            boxes.length ? boxes.map(b => h('label', { class: 'check' }, b.box, b.label))
+                : h('p', { class: 'muted' }, found.length ? 'All of its models are added already.' : 'Nothing is installed there yet. Pull a model in Ollama first.'),
+            skipped.length ? h('p', { class: 'muted' }, 'Not for chat, so not offered: ' + skipped.join(', ')) : null),
+        actions: boxes.length ? [{ text: 'Add selected', kind: 'primary', run: async () => {
+            const names = boxes.filter(b => b.box.checked).map(b => b.name);
+            if (!names.length) throw new Error('Tick at least one model');
+            const { added } = await request('POST', `${API}/providers/${encodeURIComponent(provider.id)}/ollama-models`, { names });
+            await refresh();
+            toast(`${added} model${added === 1 ? '' : 's'} added. Allow them for a plugin under Plugin profiles.`);
+        } }] : []
+    });
+}
+
 function providers(view, refresh) {
-    const edit = p => {
+    const edit = (p, starter) => {
+        const s = !p && starter ? STARTERS[starter] : null;
+        if (s) p = null;
         const f = {
-            id: input(p?.id, { readOnly: Boolean(p) }), name: input(p?.name),
-            type: select(config.providerTypes, p?.type || 'anthropic'),
-            baseUrl: input(p?.baseUrl, { placeholder: 'Default address' }),
+            id: input(p?.id || (s && freeId(s.id)), { readOnly: Boolean(p) }), name: input(p?.name || s?.name),
+            type: select(config.providerTypes, p?.type || s?.type || 'anthropic'),
+            baseUrl: input(p?.baseUrl || s?.baseUrl, { placeholder: 'Default address' }),
             apiKey: input('', { type: 'password', autocomplete: 'new-password', placeholder: p?.hasStoredKey ? 'Stored — leave empty to keep' : '' }),
-            apiKeyEnv: input(p?.apiKeyEnv, { placeholder: 'e.g. OPENAI_API_KEY' })
+            apiKeyEnv: input(p?.apiKeyEnv || s?.apiKeyEnv, { placeholder: 'e.g. OPENAI_API_KEY' })
         };
+        // LogiksAI models are personas, so they can be named here
+        const personas = s?.type === 'logiksai' ? input('Coding01', { placeholder: 'Coding01, Support' }) : null;
         const clearKey = h('input', { type: 'checkbox' });
         drawer({
             title: p ? p.name : 'New provider', subtitle: 'Where AI requests are sent',
-            content: h('div', null, h('div', { class: 'fields' }, field('Id', f.id), field('Name', f.name),
+            content: h('div', null, s ? h('div', { class: 'notice' }, s.help) : null, h('div', { class: 'fields' }, field('Id', f.id), field('Name', f.name),
                 field('Type (openai = any compatible API)', f.type), field('Address (for logiksai, the server root)', f.baseUrl),
-                h('div', { class: 'wide' }, field('API key', f.apiKey)), h('div', { class: 'wide' }, field('…or read it from .env', f.apiKeyEnv))),
+                h('div', { class: 'wide' }, field('API key', f.apiKey)), h('div', { class: 'wide' }, field('…or read it from .env', f.apiKeyEnv)),
+                personas ? h('div', { class: 'wide' }, field('Personas to add as models (separated by commas)', personas)) : null),
                 p?.hasStoredKey ? h('label', { class: 'check' }, clearKey, 'Remove the stored key') : null),
             actions: [p ? remove(`provider ${p.id}`, `${API}/providers/${encodeURIComponent(p.id)}`, refresh) : null,
                 { text: 'Save provider', kind: 'primary', run: async () => {
                     const values = Object.fromEntries(Object.entries(f).map(([k, n]) => [k, n.value.trim()]));
                     await request('POST', API + '/providers', { ...values, clearKey: clearKey.checked });
+                    for (const persona of (personas?.value || '').split(',').map(v => v.trim()).filter(Boolean)) {
+                        await request('POST', API + '/models', { id: persona, provider: values.id, model: persona, label: persona, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+                    }
                     await refresh();
                     toast('Provider saved');
+                    // A new Ollama provider is for its models, so show them
+                    if (!p && values.type === 'ollama') setTimeout(() => findOllamaModels(values, refresh).catch(e => toast(e.message, true)), 100);
                 } }].filter(Boolean)
         });
     };
     if (config.keyStorageProblem) view.append(h('div', { class: 'notice' }, 'API keys typed here cannot be stored yet. ' + config.keyStorageProblem));
-    view.append(toolbar(button('Add provider', () => edit(null), 'primary')), dataTable([
+    view.append(toolbar(button('Add Ollama', () => edit(null, 'ollama'), 'primary'), button('Add LogiksAI', () => edit(null, 'logiksai'), 'primary'),
+        button('Add other provider', () => edit(null))), dataTable([
         { label: 'Provider', value: p => identity(p.name.charAt(0).toUpperCase(), p.name, p.id) },
         { filter: true, label: 'Type', value: p => badge(p.type) },
         { label: 'Key', value: p => badge(p.hasStoredKey ? 'Stored' : !p.ready ? 'Missing' : p.apiKeyEnv ? 'From ' + p.apiKeyEnv : 'Not needed', p.ready ? 'ok' : 'warn') },
-        { label: '', end: true, value: p => button('Edit', () => edit(p), 'small') }
+        { label: '', end: true, value: p => h('span', null, p.type === 'ollama' ? button('Find models', () => attempt(() => findOllamaModels(p, refresh)), 'small') : null, button('Edit', () => edit(p), 'small')) }
     ], config.providers, 'No providers yet', edit));
 }
 
@@ -76,7 +118,9 @@ function models(view, refresh) {
                 } }].filter(Boolean)
         });
     };
-    view.append(toolbar(button('Add model', () => edit(null), 'primary')), dataTable([
+    const ollama = config.providers.filter(p => p.type === 'ollama');
+    view.append(toolbar(button('Add model', () => edit(null), 'primary'),
+        ...ollama.map(p => button(ollama.length > 1 ? `Add from ${p.name}` : 'Add from Ollama', () => attempt(() => findOllamaModels(p, refresh))))), dataTable([
         { label: 'Model', value: m => identity(m.label.charAt(0).toUpperCase(), m.label, m.id) },
         { filter: true, label: 'Provider', value: m => badge(m.provider) },
         { label: 'Input $/1M', num: true, value: m => String(m.input) },

@@ -24,6 +24,9 @@ module.exports = function(basePath, app) {
 
     app.post(basePath + '/providers', handle(req => settings.saveProvider(req.body || {})));
     app.delete(basePath + '/providers/:id', handle(req => settings.removeProvider(req.params.id)));
+    // Models installed on an Ollama server, and adding some of them
+    app.get(basePath + '/providers/:id/ollama-models', handle(req => settings.ollamaModels(req.params.id)));
+    app.post(basePath + '/providers/:id/ollama-models', handle(async req => ({ added: await settings.addOllamaModels(req.params.id, req.body?.names) })));
     app.post(basePath + '/models', handle(req => settings.saveModel(req.body || {})));
     // Model ids may contain "/", so they travel in the query
     app.delete(basePath + '/models', handle(req => settings.removeModel(String(req.query.id || ''))));

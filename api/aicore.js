@@ -196,6 +196,45 @@ function removeModel(id) {
     save(data);
 }
 
+// What an Ollama server has installed, for AI Manager to offer. Only the address
+// of a saved Ollama provider is used. Models that only make embeddings are not
+// for chat, so they are marked.
+async function ollamaModels(id) {
+    const data = config();
+    const provider = data.providers.find(p => p.id === id);
+    if (provider?.type !== 'ollama') throw fail('This is not an Ollama provider', 404);
+    const url = baseUrl(provider);
+    let installed;
+    try { installed = (await axios.get(url + '/api/tags', { timeout: 5000 })).data.models || []; }
+    catch (e) { throw fail(`Ollama could not be reached at ${url}: ${e.message}`, 502); }
+    const shown = await Promise.all(installed.map(m =>
+        axios.post(url + '/api/show', { model: m.name }, { timeout: 5000 }).then(r => r.data).catch(() => null)));
+    return installed.map((m, i) => {
+        const abilities = shown[i]?.capabilities;
+        return {
+            name: m.name, size: m.size, parameters: m.details?.parameter_size || '',
+            chat: !/embed|rerank/i.test(m.name) && (abilities ? abilities.includes('completion') : !/bert/i.test(m.details?.family || '')),
+            added: data.models.some(x => x.provider === id && x.model === m.name)
+        };
+    });
+}
+
+// Local models cost nothing per token. Returns how many were added.
+async function addOllamaModels(id, names) {
+    const offered = await ollamaModels(id);
+    const data = config();
+    let added = 0;
+    for (const name of [].concat(names || [])) {
+        const found = offered.find(m => m.name === name);
+        if (!found?.chat || found.added) continue;
+        const free = !data.models.some(m => m.id === name);
+        data.models.push({ id: free ? name : `${id}/${name}`, provider: id, model: name, label: name, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+        added++;
+    }
+    if (added) save(data);
+    return added;
+}
+
 function saveProfile(plugin, input) {
     const data = config();
     checkId(plugin, 'plugin name');
@@ -499,7 +538,7 @@ global.AICore = {
         status: who => status(plugin, who)
     }),
     settings: {
-        get: publicConfig, saveProvider, removeProvider, saveModel, removeModel,
+        get: publicConfig, saveProvider, removeProvider, saveModel, removeModel, ollamaModels, addOllamaModels,
         saveProfile, removeProfile, renameProfile,
         profile: plugin => own(config().profiles, plugin) || null
     }
