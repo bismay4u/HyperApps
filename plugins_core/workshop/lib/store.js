@@ -1,6 +1,7 @@
 // Workshop's own data, all under data/workshop: apps (with their drafts and
 // chats), the build log, and the settings an administrator edits.
 const crypto = require('crypto');
+const shared = require('../../../api/filestate');
 
 const DIR = path.join(_CONFIG.ROOT_PATH, 'data/workshop');
 const APPS = path.join(DIR, 'apps');
@@ -99,21 +100,10 @@ function log() {
     if (!cache || stamp !== seen) [cache, seen] = [readJSON(LOG_FILE, { next: 1, entries: [] }), stamp];
     return cache;
 }
-const pause = new Int32Array(new SharedArrayBuffer(4));
-function holdingLog(change) {
-    const lock = LOG_FILE + '.lock';
+const holdingLog = change => {
     fs.mkdirSync(DIR, { recursive: true });
-    for (;;) {
-        try { fs.closeSync(fs.openSync(lock, 'wx')); break; }
-        catch (e) {
-            if (e.code !== 'EEXIST') throw e;
-            // Left behind by an instance that died
-            try { if (Date.now() - fs.statSync(lock).mtimeMs > 5000) fs.rmSync(lock, { force: true }); } catch (gone) {}
-            Atomics.wait(pause, 0, 0, 5);
-        }
-    }
-    try { return change(); } finally { fs.rmSync(lock, { force: true }); }
-}
+    return shared.holding(LOG_FILE, change);
+};
 function persistLog() {
     const oldest = new Date(Date.now() - LOG_DAYS * 86400000).toISOString();
     log().entries = log().entries.filter(e => e.ts >= oldest);

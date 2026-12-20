@@ -1,6 +1,7 @@
 // User management and authentication
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const shared = require('./filestate');
 
 const USERS_FILE = path.join(_CONFIG.ROOT_PATH, 'data/users.json');
 const SECRET_FILE = path.join(_CONFIG.ROOT_PATH, 'data/jwt.secret');
@@ -9,7 +10,8 @@ const BUILTIN_ROLES = ['user', 'developer', 'admin'];
 const PUBLIC_DEFAULT_SECRET = 'hyperapps-jwt-secret-change-in-production';
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const loginFailures = new Map();   // "ip|username" -> { count, resetAt }
+// { "ip|username": { count, resetAt } }, shared by all instances
+const FAILURES_FILE = path.join(_CONFIG.ROOT_PATH, 'data/limits/login.json');
 
 // A secret that is missing, short or published in the source would let anyone
 // sign their own admin token, so a random one is generated and kept instead
@@ -190,17 +192,20 @@ module.exports = function(app) {
             return res.status(400).json({ error: 'Username and password are required' });
         }
 
-        // Slow down password guessing
+        // Slow down password guessing. Each attempt is counted before it is
+        // checked, and the count cleared by a right password
         const now = Date.now();
-        loginFailures.forEach((v, k) => { if (v.resetAt <= now) loginFailures.delete(k); });
         const key = `${req.ip}|${String(username).toLowerCase()}`;
-        const attempts = loginFailures.get(key) || { count: 0, resetAt: now + LOGIN_WINDOW_MS };
-        if (attempts.count >= LOGIN_MAX_FAILURES) {
-            return res.status(429).json({ error: 'Too many failed attempts. Try again in 15 minutes.' });
-        }
-        const reject = () => {
+        const allowed = shared.update(FAILURES_FILE, {}, failures => {
+            Object.keys(failures).filter(k => failures[k].resetAt <= now).forEach(k => delete failures[k]);
+            const attempts = failures[key] || { count: 0, resetAt: now + LOGIN_WINDOW_MS };
+            if (attempts.count >= LOGIN_MAX_FAILURES) return false;
             attempts.count++;
-            loginFailures.set(key, attempts);
+            failures[key] = attempts;
+            return true;
+        });
+        if (!allowed) return res.status(429).json({ error: 'Too many failed attempts. Try again in 15 minutes.' });
+        const reject = () => {
             console.warn(`Failed login for "${String(username).slice(0, 64)}" from ${req.ip}`);
             res.status(401).json({ error: 'Invalid credentials' });
         };
@@ -217,7 +222,7 @@ module.exports = function(app) {
         }
 
         if (!valid) return reject();
-        loginFailures.delete(key);
+        shared.update(FAILURES_FILE, {}, failures => { delete failures[key]; });
 
         const token = signToken(user);
         setUserCookie(req, res, token);

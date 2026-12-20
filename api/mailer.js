@@ -18,7 +18,8 @@ const passwordFromEnv = process.env.SMTP_PASSWORD;
 delete process.env.SMTP_PASSWORD;
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-const sent = new Map(); // sender -> times of the last hour
+// { sender: times of the last hour }, shared by all instances
+const RECENT_FILE = path.join(_CONFIG.ROOT_PATH, 'data/limits/mail.json');
 
 function config() {
     try { return { ...DEFAULTS, ...JSON.parse(fs.readFileSync(FILE, 'utf8')) }; }
@@ -80,9 +81,13 @@ async function send({ to, subject, text, html, plugin = 'platform' }) {
     if (recipients.length > MAX_RECIPIENTS) throw fail(`At most ${MAX_RECIPIENTS} recipients per message`);
     if (!subject || !(text || html)) throw fail('A subject and a message are required');
 
-    const recent = (sent.get(plugin) || []).filter(t => Date.now() - t < 3600000);
-    if (recent.length >= c.hourlyLimit) throw fail(`Email limit reached for "${plugin}": ${c.hourlyLimit} per hour`, 429);
-    sent.set(plugin, [...recent, Date.now()]);
+    const allowed = require('./filestate').update(RECENT_FILE, {}, sent => {
+        const recent = (sent[plugin] || []).filter(t => Date.now() - t < 3600000);
+        if (recent.length >= c.hourlyLimit) return false;
+        sent[plugin] = [...recent, Date.now()];
+        return true;
+    });
+    if (!allowed) throw fail(`Email limit reached for "${plugin}": ${c.hourlyLimit} per hour`, 429);
 
     const password = Secrets.get('smtp') || passwordFromEnv;
     if (c.user && !password) throw fail('The email password cannot be read. Enter it again in Setup > Email.', 503);

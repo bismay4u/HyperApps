@@ -1,13 +1,12 @@
-// The one Redis connection the framework services share. Without REDIS_URL there
-// is none, and they keep their data in the server or on disk.
+// The one Redis connection the framework services share: REDIS_URL, or the
+// Redis on this server.
 let client = null;
 let warned = false;
 
 function redis() {
-    if (!process.env.REDIS_URL) return null;
     if (!client) {
         const Redis = require('ioredis');
-        client = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: 1, connectTimeout: 5000, commandTimeout: 3000 });
+        client = new Redis(process.env.REDIS_URL || 'redis://127.0.0.1:6379', { maxRetriesPerRequest: 1, connectTimeout: 5000, commandTimeout: 3000 });
         client.on('error', e => {
             if (!warned) console.warn('Redis is not reachable :', e.message);
             warned = true;

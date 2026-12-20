@@ -8,16 +8,13 @@ module.exports = function(basePath, router, { jobs, cache }) { /* ... */ };
 
 Elsewhere use `Jobs.for('<plugin>')` and `Cache.for('<plugin>')`.
 
-## Where the data lives
+## Redis
 
-| | `REDIS_URL` set | not set |
-|---|---|---|
-| Cache | Redis | server memory, 1,000 entries |
-| Job records | Redis | `data/jobs/<plugin>.json` |
+Both are kept in Redis: `REDIS_URL`, or `redis://127.0.0.1:6379` when it is not set. Redis must be running.
 
 ## Several instances (PM2 cluster mode)
 
-**Set `REDIS_URL`.** The instances then share the jobs and the cache: each job is run by one instance, `jobs.limit` and schedules count across all of them, and a job of an instance that died is picked up after about 30 seconds (`HYPERAPPS_JOB_LEASE_MS`). Without Redis, run one instance only.
+The instances share the jobs and the cache: each job is run by one instance, `jobs.limit` and schedules count across all of them, and a job of an instance that died is picked up after about 30 seconds (`HYPERAPPS_JOB_LEASE_MS`).
 
 Publishing, Setup and DevIDE reloads of a plugin are announced to all instances through Redis. Keys are prefixed per installation folder, so two installations can share one Redis.
 
@@ -55,4 +52,4 @@ await cache.del('a');    // after changing the data behind it
 await cache.clear();
 ```
 
-Values are stored as JSON. If Redis cannot be reached the cache acts as empty. Include in the key whatever changes the answer, such as the user or role, so that one person never gets another's data.
+Values are stored as JSON. If Redis stops answering, the cache acts as empty. Include in the key whatever changes the answer, such as the user or role, so that one person never gets another's data.

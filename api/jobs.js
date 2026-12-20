@@ -5,9 +5,8 @@
 //   await jobs.get('report-7')   // { state: 'queued' | 'running' | 'done' | 'failed', progress, error, ... }
 //   jobs.every('report', '0 2 * * *', { id: 7 });
 //
-// With REDIS_URL set, any number of server instances share the jobs: each is run
-// by one of them, and limits and schedules count across all. Without Redis the
-// records are in data/jobs/, which is for a single instance only.
+// The jobs are kept in Redis and shared by all server instances: each is run by
+// one of them, and limits and schedules count across all.
 // An instance that dies loses its claim on a job after a short while. The job is
 // then run again if it has attempts left, otherwise failed() is told.
 const redis = require('./redis');
@@ -17,10 +16,6 @@ const RETRY_DELAY = 5000;        // times the number of tries so far
 const LEASE = parseInt(process.env.HYPERAPPS_JOB_LEASE_MS) || 30000;
 const POLL = 1000;               // how soon work added by another instance is seen
 const spaces = new Map();
-
-if (Number(process.env.NODE_APP_INSTANCE) > 0 && !process.env.REDIS_URL) {
-    console.warn('Several instances are running without REDIS_URL: background jobs and cache are not shared between them. Set REDIS_URL.');
-}
 
 const isActive = record => Boolean(record) && record.state !== 'done' && record.state !== 'failed';
 const json = text => text ? JSON.parse(text) : undefined;
@@ -106,66 +101,6 @@ function redisStore(plugin) {
     };
 }
 
-// ── One instance, no Redis ────────────────────────────────────────────────────
-function localStore(plugin) {
-    const file = path.join(_CONFIG.ROOT_PATH, 'data/jobs', `${plugin}.json`);
-    const records = new Map();
-    const locks = new Map();
-    try {
-        for (const r of JSON.parse(fs.readFileSync(file, 'utf8'))) {
-            if (r.state === 'running') Object.assign(r, { state: 'interrupted', owner: '' });
-            records.set(r.key, r);
-        }
-    } catch (e) {
-        if (e.code !== 'ENOENT') console.warn(`Jobs of "${plugin}" not read :`, e.message);
-    }
-    function save() {
-        const old = Date.now() - KEEP_FINISHED * 1000;
-        for (const [key, r] of records) if (!isActive(r) && r.ended < old) records.delete(key);
-        try {
-            fs.mkdirSync(path.dirname(file), { recursive: true });
-            fs.writeFileSync(file + '.tmp', JSON.stringify([...records.values()]), { mode: 0o600 });
-            fs.renameSync(file + '.tmp', file);
-        } catch (e) { console.warn(`Jobs of "${plugin}" not saved :`, e.message); }
-    }
-    const change = (key, owner, fields) => {
-        const r = records.get(key);
-        if (r?.owner !== owner) return;
-        Object.assign(r, fields);
-        save();
-    };
-    return {
-        get: async key => records.has(key) ? structuredClone(records.get(key)) : undefined,
-        async add(r) {
-            if (isActive(records.get(r.key))) return false;
-            records.delete(r.key); // to the end of the line
-            records.set(r.key, { ...structuredClone(r), state: 'queued', tries: 0 });
-            save();
-            return true;
-        },
-        async claim(names, limit, owner) {
-            const running = [...records.values()].filter(r => r.state === 'running').length;
-            const r = [...records.values()].find(r => names.includes(r.name) && !(r.after > Date.now())
-                && (r.state === 'interrupted' || (r.state === 'queued' && running < limit)));
-            if (!r) return null;
-            const interrupted = r.state === 'interrupted';
-            Object.assign(r, { state: 'running', owner });
-            save();
-            return { ...structuredClone(r), interrupted };
-        },
-        renew: async () => {},
-        progress: async (key, owner, progress) => change(key, owner, { progress }),
-        tries: async (key, owner, tries) => change(key, owner, { tries }),
-        finish: async (key, owner, state, error = '') => change(key, owner, { state, error, ended: Date.now(), owner: '' }),
-        retry: async (key, owner, after) => change(key, owner, { state: 'queued', after, owner: '' }),
-        first: async () => true,
-        async lock(name, owner) { if (locks.has(name)) return false; locks.set(name, owner); return true; },
-        relock: async () => {},
-        unlock: async (name, owner) => { if (locks.get(name) === owner) locks.delete(name); },
-        locked: async name => locks.has(name)
-    };
-}
-
 // ── Running them ──────────────────────────────────────────────────────────────
 const warn = (space, e) => {
     if (Date.now() - (space.warned || 0) > 60000) console.warn(`Jobs of "${space.plugin}" :`, e.message);
@@ -226,7 +161,7 @@ function pump(space) {
 function spaceOf(plugin) {
     let space = spaces.get(plugin);
     if (!space) {
-        const store = process.env.REDIS_URL ? redisStore(plugin) : localStore(plugin);
+        const store = redisStore(plugin);
         space = { plugin, store, handlers: new Map(), schedules: new Map(), mine: new Set(), concurrency: 2, pumping: false };
         spaces.set(plugin, space);
     }

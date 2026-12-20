@@ -6,18 +6,24 @@
 //             separate index, so they never touch HEAD, branches or staged files.
 const { execFile } = require('child_process');
 const paths = require('./paths');
+const shared = require('../../../api/filestate');
 
 const BACKUP_REF = 'refs/devide/snapshots';
 const EXCLUDES = ['node_modules/', '.env', '.env.*', '.DS_Store', '*.log',
     '*.sqlite', '*.sqlite3', '*.sqlite-*', '*.sqlite3-*', '*.db', '*.db-*'];
 const LOCK_MAX_AGE = 5 * 60 * 1000;
 
-// Shared across reloads of this plugin, so two instances never run git on one repo together
+// Shared across reloads of this plugin. A lock file does the same between server
+// instances, so git is never run on one repo twice at once.
 const QUEUES = global._DEVIDE_GIT_QUEUES = global._DEVIDE_GIT_QUEUES || new Map();
 
 function queued(name, task) {
     const previous = QUEUES.get(name) || Promise.resolve();
-    const next = previous.catch(() => {}).then(task);
+    const next = previous.catch(() => {}).then(async () => {
+        const lock = path.join(_CONFIG.ROOT_PATH, 'data/locks', `git-${encodeURIComponent(name)}.lock`);
+        const release = await shared.acquire(lock, LOCK_MAX_AGE);
+        try { return await task(); } finally { release(); }
+    });
     QUEUES.set(name, next);
     return next;
 }

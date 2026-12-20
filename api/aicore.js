@@ -33,6 +33,7 @@ const THINKS = /claude-(opus-5|sonnet-5|haiku-5|fable-5|mythos-5)/;
 const thinkingFor = model => !silent() && THINKS.test(model) ? { type: 'adaptive', display: 'summarized' } : undefined;
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+const shared = require('./filestate');
 const own = (object, key) => Object.hasOwn(object, key) ? object[key] : undefined;
 
 // ── Configuration ─────────────────────────────────────────────────────────────
@@ -241,28 +242,35 @@ function renameProfile(from, to) {
 
 // ── Usage log ─────────────────────────────────────────────────────────────────
 const usageFile = month => path.join(DIR, `usage-${month}.jsonl`);
-const months = new Map();   // month -> entries, loaded once and then appended to
+const months = new Map();   // month -> { list, read }: what has been read of the file
 
+// Every instance appends to the same file, so what was added is read each time
 function entries(month) {
-    if (!months.has(month)) {
-        const list = [];
-        if (fs.existsSync(usageFile(month))) {
-            for (const line of fs.readFileSync(usageFile(month), 'utf8').split('\n')) {
-                try { if (line) list.push(JSON.parse(line)); } catch (e) {}
-            }
+    if (!months.has(month)) months.set(month, { list: [], read: 0 });
+    const known = months.get(month);
+    let size = 0;
+    try { size = fs.statSync(usageFile(month)).size; } catch (e) {}
+    if (size < known.read) Object.assign(known, { list: [], read: 0 }); // replaced
+    if (size > known.read) {
+        const added = Buffer.alloc(size - known.read);
+        const handle = fs.openSync(usageFile(month), 'r');
+        try { fs.readSync(handle, added, 0, added.length, known.read); } finally { fs.closeSync(handle); }
+        const end = added.lastIndexOf(10) + 1; // whole lines only
+        for (const line of added.toString('utf8', 0, end).split('\n')) {
+            try { if (line) known.list.push(JSON.parse(line)); } catch (e) {}
         }
-        months.set(month, list);
+        known.read += end;
     }
-    return months.get(month);
+    return known.list;
 }
 
 function log(entry) {
     const month = entry.ts.slice(0, 7);
-    entries(month).push(entry);
     try {
         fs.mkdirSync(DIR, { recursive: true });
         fs.appendFileSync(usageFile(month), JSON.stringify(entry) + '\n');
     } catch (e) {
+        entries(month).push(entry); // still counted here
         console.error('AICore: usage could not be saved :', e.message);
     }
 }
@@ -283,13 +291,16 @@ const price = (model, u) => model
     : 0;
 
 // ── Profiles and limits ───────────────────────────────────────────────────────
-const running = new Map();  // plugin -> calls in progress, so parallel calls cannot slip past a request limit
+// Calls in progress, so parallel calls cannot slip past a request limit. In a
+// file, to count those of every instance
+const RUNNING = path.join(DIR, 'running.json');
+const inProgress = () => shared.read(RUNNING, []).filter(c => shared.alive(c.pid));
 
 function checkLimits(plugin, user, limits) {
     const now = new Date().toISOString();
     const month = entries(now.slice(0, 7)).filter(e => e.plugin === plugin);
     const today = month.filter(e => e.ts.slice(0, 10) === now.slice(0, 10));
-    const busy = running.get(plugin) || [];
+    const busy = inProgress().filter(c => c.plugin === plugin).map(c => c.user);
     const over = what => { throw fail(`AI limit reached for "${plugin}": ${what}`, 429); };
 
     if (limits.monthlyCostUsd && _.sumBy(month, 'cost') >= limits.monthlyCostUsd) over(`$${limits.monthlyCostUsd} per month`);
@@ -372,13 +383,20 @@ const fillVars = (template, vars) =>
 //   effort, onText, tools }  ("tools" needs a Claude model; calls come back as toolCalls)
 async function generate(request) {
     const { plugin, user = 'system', task, schema, signal } = request;
-    const target = resolve(request);
+    let target = resolve(request);
     const messages = request.messages || (request.prompt ? [{ role: 'user', content: String(request.prompt) }] : null);
     if (!messages?.length) throw fail('prompt or messages required');
 
-    const active = running.get(plugin) || [];
-    running.set(plugin, active);
-    active.push(user);
+    // Under a request limit, checked again and marked in one step
+    const limits = target.profile.limits || {};
+    let call = null;
+    if (limits.dailyRequests || limits.userDailyRequests) {
+        call = { id: uuidv4(), pid: process.pid, plugin, user };
+        shared.update(RUNNING, [], list => {
+            target = resolve(request);
+            list.splice(0, list.length, ...list.filter(c => shared.alive(c.pid)), call);
+        });
+    }
     const started = Date.now();
     let result;
     const label = `${plugin}${task ? '/' + task : ''}`;
@@ -402,7 +420,7 @@ async function generate(request) {
         record({ plugin, user, task, target, ms: Date.now() - started, error: e.message });
         throw e;
     } finally {
-        active.splice(active.indexOf(user), 1);
+        if (call) shared.update(RUNNING, [], list => { list.splice(0, list.length, ...list.filter(c => c.id !== call.id)); });
     }
 
     let error = null, data;

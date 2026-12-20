@@ -1,5 +1,5 @@
 PORT=8000
 DEBUG=false
 DEVIDE_AI_MAX_ROUNDS=5
-# Optional: background jobs and cache use Redis when set (see docs/jobs-and-cache.md)
+# Redis for background jobs and cache; this address is the default (docs/jobs-and-cache.md)
 # REDIS_URL=redis://127.0.0.1:6379

@@ -256,7 +256,7 @@ const RELOADS = () => require('./redis').prefix + 'reload';
 
 function announce(folder) {
     const client = require('./redis')();
-    client?.publish(RELOADS(), JSON.stringify({ from: INSTANCE, folder }))
+    client.publish(RELOADS(), JSON.stringify({ from: INSTANCE, folder }))
         .catch(err => console.warn(`Other instances were not told to reload "${folder}" :`, err.message));
 }
 
@@ -268,7 +268,6 @@ function reloadEverywhere(folder) {
 
 function followReloads() {
     const client = require('./redis')();
-    if(!client) return;
     const listener = client.duplicate({ maxRetriesPerRequest: null, commandTimeout: undefined });
     listener.on('error', () => {}); // reported by the shared connection
     const apply = folder => {
