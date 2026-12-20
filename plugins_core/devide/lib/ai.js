@@ -267,13 +267,15 @@ async function runChat({ session, system, messages, workspace, signal, emit }) {
     for (let round = 0; round < rounds; round++) {
         emit({ type: 'step', step: round + 1 });
         session.check();
+        session.log(`step ${round + 1} of at most ${rounds}, ${model}`);
         const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
         const started = Date.now();
         let reply, error;
         try {
             reply = await streamMessage({
                 model, max_tokens: maxTokens, system, tools: TOOLS, messages: history,
-                cache_control: { type: 'ephemeral' }, stream: true
+                cache_control: { type: 'ephemeral' }, stream: true,
+                ...(session.thinking ? { thinking: session.thinking } : {})
             }, session, signal, forward, usage);
         } catch (e) {
             error = e.message;
@@ -290,6 +292,7 @@ async function runChat({ session, system, messages, workspace, signal, emit }) {
 
         blocks.forEach((block, index) => {
             if (block.type === 'text' && !block.text) return;
+            if (block.type === 'thinking' && block.thinking) session.log(`thinking: ${block.thinking}`);
             if (block.type !== 'tool_use') return content.push(block);
 
             const { json, ...rest } = block;
@@ -314,10 +317,12 @@ async function runChat({ session, system, messages, workspace, signal, emit }) {
                     }
                     const output = workspace.run(call.name, call.input);
                     result.content = JSON.stringify(output);
+                    session.log(`tool ${call.name}: ${describe(call.name, output)}`);
                     emit({ type: 'result', ok: true, label: describe(call.name, output) });
                 } catch (e) {
                     result.content = e.message;
                     result.is_error = true;
+                    session.log(`tool ${call.name} failed: ${e.message}`);
                     emit({ type: 'result', ok: false, label: `${call.name} ${call.input?.path || ''} failed, the AI will retry: ${e.message}` });
                 }
                 return result;

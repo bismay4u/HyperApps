@@ -12,7 +12,7 @@ const WITH_FALLBACK = ['claude-opus-5-5', 'claude-sonnet-5-5'];
 
 const baseUrl = provider => String(provider.baseUrl || DEFAULT_URLS[provider.type]).replace(/\/+$/, '');
 
-async function anthropic({ provider, apiKey, model, system, messages, maxTokens, schema, signal, effort, onText, tools }) {
+async function anthropic({ provider, apiKey, model, system, messages, maxTokens, schema, signal, effort, thinking, onText, tools }) {
     const sdk = require('@anthropic-ai/sdk');
     const Anthropic = sdk.default || sdk;
     const client = new Anthropic({ apiKey, baseURL: baseUrl(provider) });
@@ -24,6 +24,7 @@ async function anthropic({ provider, apiKey, model, system, messages, maxTokens,
     if (effort && !/haiku-4|sonnet-4-5/.test(model)) output.effort = effort;
     if (Object.keys(output).length) params.output_config = output;
     if (tools) params.tools = tools;
+    if (thinking) params.thinking = thinking;
 
     // Fallbacks exist on Anthropic's own API only, not behind a proxy
     const stream = WITH_FALLBACK.includes(model) && baseUrl(provider) === DEFAULT_URLS.anthropic
@@ -36,6 +37,7 @@ async function anthropic({ provider, apiKey, model, system, messages, maxTokens,
     const from = message.content.map(b => b.type).lastIndexOf('fallback') + 1;
     return {
         text: message.content.slice(from).filter(b => b.type === 'text').map(b => b.text).join(''),
+        thinking: message.content.slice(from).filter(b => b.type === 'thinking').map(b => b.thinking).join(' ').trim(),
         toolCalls: message.content.slice(from).filter(b => b.type === 'tool_use').map(b => ({ name: b.name, input: b.input })),
         model: message.model || model,
         stopReason: message.stop_reason,
@@ -91,6 +93,7 @@ async function ollama({ provider, model, system, messages, maxTokens, schema, si
     if (onText && data.message?.content) onText(data.message.content);
     return {
         text: data.message?.content || '',
+        thinking: data.message?.thinking || '',
         model: data.model || model,
         stopReason: data.done_reason === 'length' ? 'max_tokens' : 'end_turn',
         usage: { input: data.prompt_eval_count || 0, output: data.eval_count || 0, cacheRead: 0, cacheWrite: 0 }

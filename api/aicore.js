@@ -21,6 +21,17 @@ const DEFAULT_MAX_TOKENS = 16000;
 const RESERVED = ['__proto__', 'constructor', 'prototype'];
 const LIMITS = ['monthlyCostUsd', 'monthlyTokens', 'dailyRequests', 'userDailyRequests', 'maxOutputTokens'];
 
+// AI activity is written to the console unless AICORE_SILENT=true
+const silent = () => String(process.env.AICORE_SILENT).trim().toLowerCase() === 'true';
+const trace = line => { if (!silent()) console.log('AICore: ' + line); };
+const short = (text, max = 300) => {
+    const flat = String(text).replace(/\s+/g, ' ').trim();
+    return flat.length > max ? flat.slice(0, max) + '…' : flat;
+};
+// Models that think by default: asking for a summary changes only what is returned
+const THINKS = /claude-(opus-5|sonnet-5|haiku-5|fable-5|mythos-5)/;
+const thinkingFor = model => !silent() && THINKS.test(model) ? { type: 'adaptive', display: 'summarized' } : undefined;
+
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const own = (object, key) => Object.hasOwn(object, key) ? object[key] : undefined;
 
@@ -210,6 +221,7 @@ function saveProfile(plugin, input) {
 
     data.profiles[plugin] = { enabled: input.enabled !== false, models, defaultModel, tasks, limits, roles };
     save(data);
+    trace(`profile of ${plugin} saved, default model ${data.models.find(m => m.id === defaultModel).model}`);
 }
 
 function removeProfile(plugin) {
@@ -338,6 +350,12 @@ function record({ plugin, user, task, target, usage: u, ms, error, model }) {
     const priced = (model && config().models.find(m => m.model === model && m.provider === target.provider.id)) || target.model;
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, ...u };
     const cost = price(priced, tokens);
+    // "asked" is the model the profile chose; "answered" is what the provider says replied
+    const asked = target.model.model, answered = model || asked;
+    trace(`${plugin}${task ? '/' + task : ''} (${user || 'system'}) -> ${target.provider.id} ${asked}`
+        + (answered !== asked ? ` (answered by ${answered})` : '')
+        + ` | ${tokens.input + tokens.cacheRead + tokens.cacheWrite} in, ${tokens.output} out, ${ms || 0} ms`
+        + (error ? ` | FAILED: ${String(error).replace(/\s+/g, ' ').slice(0, 200)}` : ''));
     log({
         ts: new Date().toISOString(), plugin, user: user || 'system', task: task || '',
         provider: target.provider.id, model: model || target.model.model, ...tokens, cost, ms,
@@ -363,6 +381,8 @@ async function generate(request) {
     active.push(user);
     const started = Date.now();
     let result;
+    const label = `${plugin}${task ? '/' + task : ''}`;
+    trace(`${label} started, ${target.model.model}${request.tools ? `, tools offered: ${request.tools.map(t => t.name).join(', ')}` : ''}`);
     try {
         result = await adapters[target.provider.type]({
             provider: target.provider,
@@ -374,6 +394,7 @@ async function generate(request) {
             schema,
             signal,
             effort: request.effort,
+            thinking: thinkingFor(target.model.model),
             onText: request.onText,
             tools: request.tools
         });
@@ -393,6 +414,8 @@ async function generate(request) {
             catch (e) { error = 'The AI answer could not be read'; }
         }
     }
+    if (result.thinking) trace(`${label} thinking: ${short(result.thinking)}`);
+    (result.toolCalls || []).forEach(call => trace(`${label} tool call: ${call.name} (${Object.keys(call.input || {}).join(', ')})`));
     const cost = record({ plugin, user, task, target, usage: result.usage, model: result.model, ms: Date.now() - started, error });
     if (error) throw Object.assign(fail(error, 502), { usage: result.usage });
     return { text: result.text, toolCalls: result.toolCalls || [], data, model: result.model, provider: target.provider.id, stopReason: result.stopReason, usage: result.usage, cost };
@@ -410,6 +433,9 @@ function open({ plugin, user = 'system', task, model }) {
         system: target.settings.system || '',
         maxTokens: outputLimit(target.profile.limits || {}, target.settings.maxTokens, target.profile.limits?.maxOutputTokens, 64000),
         check: () => checkLimits(plugin, user, target.profile.limits || {}),
+        // For the console: what the caller's own loop is doing
+        log: line => trace(`${plugin}${task ? '/' + task : ''} ${short(line)}`),
+        thinking: thinkingFor(target.model.model),
         record: ({ usage: u, ms = 0, error, model: answered } = {}) =>
             record({ plugin, user, task, target, usage: u, ms, error, model: answered })
     };
@@ -428,8 +454,24 @@ function status(plugin, who) {
     }
 }
 
+// What each plugin would use now, so a wrong model or a missing key shows at startup
+function announce() {
+    const data = config();
+    const plugins = Object.keys(data.profiles);
+    if (!plugins.length) trace('no plugin has an AI profile yet (Setup > AI Manager)');
+    plugins.forEach(plugin => {
+        const now = status(plugin);
+        if (!now.ready) return trace(`${plugin} -> not ready: ${now.problem}`);
+        const tasks = Object.entries(data.profiles[plugin].tasks || {}).filter(([, t]) => t.model)
+            .map(([name, t]) => `${name}=${data.models.find(m => m.id === t.model)?.model || t.model}`);
+        trace(`${plugin} -> ${data.models.find(m => m.id === now.model).provider} ${now.name}`
+            + (tasks.length ? ` (${tasks.join(', ')})` : ''));
+    });
+}
+
 captureKeys();
-Secrets.ready.then(encryptOldKeys).catch(e => console.error('AICore: keys could not be encrypted :', e.message));
+Secrets.ready.then(() => { encryptOldKeys(); announce(); })
+    .catch(e => console.error('AICore: startup check failed :', e.message));
 
 global.AICore = {
     generate, open, status, usage,

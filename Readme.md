@@ -27,6 +27,8 @@ An AI profile can be limited to roles; those users must be signed in to HyperApp
 
 To use a LogiksAI Server, add a provider of type `logiksai` in AI Manager (server address and API key), then a model whose model name is a persona code or `persona/llm-model`. Use an ordinary key, not a global one, which needs a user token. It handles text only, and ignores output limits.
 
+AICore logs the model, steps, tool calls and short thinking summaries to the console. Set `AICORE_SILENT=true` in `.env` to stop that.
+
 Email notifications are set up in Setup > Email. Plugins receive `{ mail }` with their service.
 
 # AI (AICore)
