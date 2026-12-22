@@ -275,28 +275,99 @@
         ::-webkit-scrollbar { width: 6px; height: 6px; }
         ::-webkit-scrollbar-track { background: transparent; }
         ::-webkit-scrollbar-thumb { background: var(--surface1); border-radius: 3px; }
+
+        /* ── Polish: focus, motion, spacing (additive; nothing above is removed) ── */
+        :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+        #monaco :focus-visible, #diff-editor :focus-visible { outline: none; }
+        button, .tbtn, .tree-item, .chat-row, .git-row { -webkit-tap-highlight-color: transparent; }
+        .tbtn { height: 28px; transition: background .15s, border-color .15s, color .15s, transform .06s; }
+        .tbtn:active:not(.disabled):not(:disabled) { transform: translateY(1px); }
+        .tbtn:disabled { opacity: .5; cursor: default; }
+        .tbtn.active { color: var(--on-accent); }
+        .tbtn.danger { background: transparent; color: var(--red); }
+        .tbtn.danger:hover { background: var(--red); color: var(--on-accent); }
+        .tsep { width: 1px; height: 20px; background: var(--surface1); margin: 0 2px; flex-shrink: 0; }
+        #topbar .actions { align-items: center; }
+        #topbar .brand { letter-spacing: .01em; }
+        #plugin-select { transition: border-color .15s; cursor: pointer; }
+        #plugin-select:hover { border-color: var(--overlay); }
+        #topbar-file { flex: 0 1 auto; color: var(--subtext2); font-family: 'Cascadia Code', 'Fira Code', monospace; }
+        #unsaved-dot.show { box-shadow: 0 0 0 3px rgba(249,226,175,.25); }
+
+        .tree-item { border-left: 2px solid transparent; }
+        .tree-item.active { border-left-color: var(--accent); font-weight: 600; }
+        .tree-item:focus-visible { outline-offset: -2px; }
+        .tree-new-file { transition: background .1s, color .1s; }
+        .tree-new-file:hover { background: var(--surface0); }
+        .side-tab { transition: color .15s, border-color .15s; }
+        .side-tab:hover { color: var(--text); }
+        .mini { border-radius: 4px; transition: background .1s; }
+        .mini:hover { background: var(--surface0); }
+        .git-row, .chat-row { transition: background .1s; }
+        .resizer { transition: background .15s; }
+
+        .msg { box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+        @supports (background: color-mix(in srgb, red 10%, blue)) {
+            .msg.user { background: color-mix(in srgb, var(--accent) 18%, var(--base)); }
+        }
+        .msg pre { border: 1px solid var(--surface0); }
+        #ai-textarea { transition: border-color .15s, box-shadow .15s; }
+        #ai-textarea:focus { box-shadow: 0 0 0 2px rgba(203,166,247,.2); }
+        #ai-send { transition: filter .15s, transform .06s; }
+        #ai-send:hover:not(:disabled) { filter: brightness(1.1); }
+        #ai-send:active:not(:disabled) { transform: scale(.96); }
+        #ai-header { background: var(--mantle); }
+        #ai-panel { box-shadow: -2px 0 8px rgba(0,0,0,.12); }
+
+        .log-line:hover { background: var(--surface0); }
+        #log-clear { padding: 0 6px; border-radius: 4px; }
+        #log-clear:hover { background: var(--surface0); }
+
+        #statusbar { user-select: none; }
+        #statusbar #save-status { transition: opacity .2s; font-variant-numeric: tabular-nums; }
+
+        .modal-content { border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+        .form-control::placeholder { color: var(--muted); opacity: 1; }
+        ::selection { background: rgba(203,166,247,.35); }
+        * { scrollbar-width: thin; scrollbar-color: var(--surface1) transparent; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--overlay); }
+
+        /* Sidebar hidden with Alt+B */
+        body.no-sidebar #sidebar, body.no-sidebar #sidebar-resizer { display: none; }
+
+        /* Smaller windows: icons only in the top bar, tighter side panels */
+        @media (max-width: 1180px) { #topbar .tbtn .lbl { display: none; } #topbar .tbtn { padding: 4px 9px; } }
+        @media (max-width: 760px) {
+            #topbar-file { display: none; }
+            #sidebar { width: 150px !important; min-width: 120px; }
+            #ai-panel.open { position: fixed; top: 48px; bottom: 22px; right: 0; z-index: 20; width: min(400px, 100vw) !important; max-width: 100vw; }
+            #ai-resizer { display: none; }
+        }
+        @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation-duration: .01ms !important; } }
     </style>
 </head>
 <body>
 
 <!-- ── Top Bar ── -->
 <div id="topbar">
-    <div class="brand">🗂️ DevIDE</div>
-    <select id="plugin-select" title="Select plugin"></select>
+    <div class="brand" title="DevIDE">🗂️ DevIDE</div>
+    <select id="plugin-select" title="Select plugin" aria-label="Plugin"></select>
     <span id="topbar-file" class="file-path">No file open</span>
-    <div id="unsaved-dot" title="Unsaved changes"></div>
+    <div id="unsaved-dot" title="Unsaved changes" role="status" aria-label="Unsaved changes"></div>
     <button class="mini" id="btn-close-file" onclick="closeCurrentFile()" title="Close file" aria-label="Close file" hidden><i class="bi bi-x-lg"></i></button>
 
     <div class="actions">
-        <button class="tbtn" id="btn-reload" onclick="reloadModule()" title="Reload this module into memory (no server restart)"><i class="bi bi-lightning-charge"></i> Reload Module</button>
-        <button class="tbtn primary" id="btn-save" onclick="saveFile()" title="Save (Ctrl+S / ⌘S)" hidden><i class="bi bi-floppy"></i> Save</button>
-        <button class="tbtn" id="btn-new-plugin" onclick="openNewPluginModal()"><i class="bi bi-plus-circle"></i> New Plugin</button>
-        <button class="tbtn" id="btn-ai-toggle" onclick="toggleAI()"><i class="bi bi-stars"></i> AI</button>
-        <button class="tbtn" id="btn-logs-toggle" onclick="toggleLogs()"><i class="bi bi-terminal"></i> Logs</button>
-        <button class="tbtn danger" onclick="restartServer()" title="Restart server (only needed after platform changes)"><i class="bi bi-arrow-clockwise"></i></button>
+        <button class="tbtn" id="btn-reload" onclick="reloadModule()" title="Reload this module into memory (no server restart)"><i class="bi bi-lightning-charge"></i> <span class="lbl">Reload Module</span></button>
+        <button class="tbtn primary" id="btn-save" onclick="saveFile()" title="Save (Ctrl+S / ⌘S)" hidden><i class="bi bi-floppy"></i> <span class="lbl">Save</span></button>
+        <span class="tsep" aria-hidden="true"></span>
+        <button class="tbtn" id="btn-new-plugin" onclick="openNewPluginModal()" title="Create a new plugin"><i class="bi bi-plus-circle"></i> <span class="lbl">New Plugin</span></button>
+        <button class="tbtn" id="btn-ai-toggle" onclick="toggleAI()" title="Show or hide the AI assistant (Alt+A)"><i class="bi bi-stars"></i> <span class="lbl">AI</span></button>
+        <button class="tbtn" id="btn-logs-toggle" onclick="toggleLogs()" title="Show or hide the server logs (Alt+L)"><i class="bi bi-terminal"></i> <span class="lbl">Logs</span></button>
+        <span class="tsep" aria-hidden="true"></span>
+        <button class="tbtn danger" onclick="restartServer()" title="Restart server (only needed after platform changes)" aria-label="Restart server"><i class="bi bi-arrow-clockwise"></i></button>
         <a class="tbtn disabled" id="btn-preview" target="_blank" rel="noopener" aria-label="Preview plugin"><i class="bi bi-box-arrow-up-right"></i></a>
-            <button class="tbtn" id="btn-theme" onclick="toggleTheme()" aria-label="Toggle theme"></button>
-            <a href="/" class="tbtn"><i class="bi bi-house"></i></a>
+        <button class="tbtn" id="btn-theme" onclick="toggleTheme()" aria-label="Toggle theme" title="Switch between dark and light theme"></button>
+        <a href="/" class="tbtn" title="Back to the HyperApps home page" aria-label="Home"><i class="bi bi-house"></i></a>
     </div>
 </div>
 
@@ -306,7 +377,7 @@
     <!-- File Tree -->
     <div id="sidebar">
         <div id="sidebar-tabs">
-            <button class="side-tab active" id="tab-files" onclick="showTab('files')">Files</button>
+            <button class="side-tab active" id="tab-files" onclick="showTab('files')" title="Files (Alt+B hides the sidebar)">Files</button>
             <button class="side-tab" id="tab-git" onclick="showTab('git')">Git<span class="badge-count" id="git-count"></span></button>
             <button class="mini" id="btn-hidden" onclick="toggleHidden()" aria-label="Show hidden files"></button>
             <button class="mini" onclick="refreshAll()" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
@@ -335,13 +406,13 @@
             <div id="log-panel">
                 <div id="log-header">
                     <i class="bi bi-terminal"></i> Server Logs
-                    <select id="log-level-filter" style="background:var(--surface0);border:1px solid var(--surface1);color:var(--text);border-radius:4px;padding:1px 6px;font-size:.7rem;margin-left:8px">
+                    <select id="log-level-filter" aria-label="Filter logs by level" style="background:var(--surface0);border:1px solid var(--surface1);color:var(--text);border-radius:4px;padding:1px 6px;font-size:.7rem;margin-left:8px">
                         <option value="">All</option>
                         <option value="log">log</option>
                         <option value="warn">warn</option>
                         <option value="error">error</option>
                     </select>
-                    <span id="log-clear" onclick="clearLogs()">Clear</span>
+                    <span id="log-clear" onclick="clearLogs()" role="button" tabindex="0" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();clearLogs()}">Clear</span>
                 </div>
                 <div id="log-content"></div>
             </div>
@@ -367,8 +438,8 @@
                 <span id="ai-auto-hint"></span>
             </div>
             <div id="ai-input-area">
-                <textarea id="ai-textarea" rows="2" placeholder="Ask anything about this plugin…" onkeydown="aiKeyDown(event)"></textarea>
-                <button id="ai-send" onclick="sendAI()"><i class="bi bi-send"></i></button>
+                <textarea id="ai-textarea" rows="2" aria-label="Message to the AI assistant" placeholder="Ask anything about this plugin…  (Enter to send, Shift+Enter for a new line)" onkeydown="aiKeyDown(event)"></textarea>
+                <button id="ai-send" onclick="sendAI()" title="Send (Enter). Shift+Enter adds a new line" aria-label="Send message"><i class="bi bi-send"></i></button>
             </div>
         </div>
     </div>
@@ -607,6 +678,16 @@ require(['vs/editor/editor.main'], function() {
         renderLineHighlight: 'line',
         tabSize: 4,
         insertSpaces: true,
+        smoothScrolling: true,
+        cursorBlinking: 'smooth',
+        cursorSmoothCaretAnimation: 'on',
+        bracketPairColorization: { enabled: true },
+        guides: { indentation: true, bracketPairs: true },
+        renderWhitespace: 'selection',
+        padding: { top: 8, bottom: 8 },
+        scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10 },
+        mouseWheelZoom: true,
+        stickyScroll: { enabled: true },
     });
 
     monacoEditor.addCommand(
@@ -1907,6 +1988,37 @@ function showStatus(msg, type) {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function escHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// ── Small conveniences (additive: they only observe the page and call existing functions) ──
+(function() {
+    const fileLabel = document.getElementById('topbar-file');
+    const dot = document.getElementById('unsaved-dot');
+    // The browser tab shows the open file and whether it has unsaved changes
+    function syncTitle() {
+        const name = fileLabel.textContent.trim();
+        const open = name && name !== 'No file open';
+        document.title = (dot.classList.contains('show') ? '● ' : '') + (open ? name + ' – ' : '') + 'DevIDE';
+        fileLabel.title = open ? name : '';
+    }
+    const watch = new MutationObserver(syncTitle);
+    watch.observe(fileLabel, { childList: true, characterData: true, subtree: true });
+    watch.observe(dot, { attributes: true, attributeFilter: ['class'] });
+    syncTitle();
+
+    // Alt+B sidebar, Alt+L logs, Alt+A AI panel (Alt keeps clear of the editor's own shortcuts)
+    document.addEventListener('keydown', e => {
+        if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        const action = { KeyB: () => {
+            document.body.classList.toggle('no-sidebar');
+            try { localStorage.setItem('devide_sidebar_hidden', document.body.classList.contains('no-sidebar') ? '1' : ''); } catch(err) {}
+            setTimeout(() => monacoEditor?.layout(), 50);
+        }, KeyL: () => toggleLogs(), KeyA: () => toggleAI() }[e.code];
+        if (!action) return;
+        e.preventDefault();
+        action();
+    });
+    try { if (localStorage.getItem('devide_sidebar_hidden') === '1') document.body.classList.add('no-sidebar'); } catch(e) {}
+})();
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 (async function init() {
