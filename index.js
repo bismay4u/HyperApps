@@ -47,6 +47,7 @@ require("./api/activity.js");
 require("./api/aicore.js");
 require("./api/cache.js");
 require("./api/jobs.js");
+require("./api/pluginPackages.js");
 require("./api/addons.js")(appServer);
 require("./api/pluginAccess.js")(appServer);
 

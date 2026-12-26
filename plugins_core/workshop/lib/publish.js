@@ -7,7 +7,7 @@ const preview = require('./preview');
 const NAME = /^[a-zA-Z][a-zA-Z0-9]{1,29}$/;
 const COLORS = { form: 'cyan', calc: 'purple', list: 'teal', dash: 'orange', free: 'indigo' };
 // Addresses the platform itself answers
-const RESERVED = ['assets', 'api', 'auth', 'users', 'addons', 'getapps', 'download', 'plugin-access'];
+const RESERVED = ['assets', 'api', 'auth', 'users', 'addons', 'getapps', 'download', 'plugin-access', 'marketplace-api'];
 
 // service.js is always this: the app's own routes, behind the same access rule as its pages
 const SERVICE = `// Written by Workshop. The app's own code is in routes.js.

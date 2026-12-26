@@ -1,0 +1,10 @@
+{
+    "name": "Marketplace",
+    "description": "Share plugins with other installations and install theirs",
+    "icon": "🛒",
+    "color": "green",
+    "group": "Administration",
+    "author": "Bismay M.",
+    "roles": ["admin"],
+    "hidden": true
+}

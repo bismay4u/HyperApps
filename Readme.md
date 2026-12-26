@@ -14,10 +14,20 @@ HyperApps redefines application platforms for the AI era. Where AI designs, asse
 
 # Plugin Folders
 
-- `plugins_core/` holds the system plugins (Setup, User Management, Access Manager, Addon Manager, AI Manager, Plugin Manager, Reports, Logs, Updates, DevIDE). They are committed to this repo and update with the platform.
+- `plugins_core/` holds the system plugins (Setup, User Management, Access Manager, Addon Manager, AI Manager, Plugin Manager, Marketplace, Reports, Logs, Updates, DevIDE). They are committed to this repo and update with the platform.
 - `plugins/` holds all other plugins. They are not committed; each can be its own git repository.
 
 A plugin in `plugins/` cannot take the name of a core plugin.
+
+# Marketplace
+
+Setup > Marketplace shares plugins between installations.
+
+- **Shared from here:** make an API key for another installation, for all plugins or chosen ones, with an optional expiry. Disabled and core plugins are never shared.
+- **Connected:** add the address of another installation and the key it gave you. Keys are stored encrypted (see below).
+- **Browse:** see what each one offers, what is installed here, and install or update. Plugins arrive disabled.
+
+The API takes the key in `X-API-Key` (or `Authorization: Bearer`): `GET /marketplace-api/v1/info`, `/plugins`, `/plugins/:folder`, `/plugins/:folder/download`. Use HTTPS between servers.
 
 # Keys and email
 
