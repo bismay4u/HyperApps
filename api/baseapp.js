@@ -16,6 +16,7 @@ const SKIPPED_DIRS = ['www', 'node_modules'];
 const PUBLIC_ASSET = /\.(js|mjs|css|map|json|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot)$/i;
 const RELOAD_DELAY = 500;
 const BUSY_RETRY_DELAY = 5000;
+const HOME_BUTTON = '<script src="/assets/home-button.js" defer></script>';
 
 const isValidName = folder => /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(folder);
 
@@ -88,6 +89,27 @@ function purgeModules(folder) {
     return removed;
 }
 
+// Serves a plugin's HTML pages with the Home button added; all else is left to express.static
+function pagesWithHome(wwwPath) {
+    return (req, res, next) => {
+        if(!['GET', 'HEAD'].includes(req.method)) return next();
+        // Without the trailing slash, express.static redirects first
+        if(req.path === '/' && !req.originalUrl.split('?')[0].endsWith('/')) return next();
+
+        let file;
+        try { file = decodeURIComponent(req.path); } catch(e) { return next(); }
+        if(file.endsWith('/')) file += 'index.html';
+        if(!/\.html?$/i.test(file) || file.includes('\0') || file.split(/[/\\]/).some(part => part.startsWith('.'))) return next();
+
+        fs.readFile(path.join(wwwPath, file), 'utf8', (err, html) => {
+            if(err) return next();
+            const end = html.toLowerCase().lastIndexOf('</body>');
+            const at = end < 0 ? html.length : end;
+            res.type('html').send(html.slice(0, at) + HOME_BUTTON + html.slice(at));
+        });
+    };
+}
+
 function buildPlugin(folder) {
     const pluginDir = pluginPath(folder);
     const servicePath = path.join(pluginDir, "service.js");
@@ -152,7 +174,7 @@ function buildPlugin(folder) {
             if(!hasRoleOverlap(user.roles, effectiveRoles)) return res.redirect('/?error=forbidden');
             next();
         });
-        router.use('/'+folder, express.static(wwwPath));
+        router.use('/'+folder, pagesWithHome(wwwPath), express.static(wwwPath));
     }
 
     const info = {

@@ -91,8 +91,7 @@ const empty = (text, glyph = 'inbox') => h('div', { class: 'empty' }, icon(glyph
 
 function pageHead(title, subtitle, ...actions) {
     return h('div', { class: 'page-head' }, h('div', null, h('h1', null, title), h('p', null, subtitle)),
-        h('div', { class: 'actions' }, actions,
-            window === window.top ? h('a', { class: 'btn', href: '/' }, icon('arrow-left'), 'Home') : null));
+        h('div', { class: 'actions' }, actions));
 }
 
 // Table inside a card, with a search box. columns: [{ label, value, num, end, filter }]
