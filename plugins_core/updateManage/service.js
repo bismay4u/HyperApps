@@ -1,8 +1,23 @@
-// Git based updates for the platform and for any plugin that is its own git repository
+// Git based updates for the platform and for any plugin that is its own git repository.
+// An update pulls, installs dependencies, runs the repository's "migrate" npm
+// script if it has one, and restarts the server.
 const { execFile } = require('child_process');
 
 const PLATFORM_ID = '_platform';
 let busy = false;
+
+// Repositories pulled but not yet installed and migrated. Kept on disk, so the
+// steps can be retried even if the server stopped in between.
+const PENDING_FILE = path.join(_CONFIG.ROOT_PATH, 'data/updatePending.json');
+function pendingList() {
+    try { return JSON.parse(fs.readFileSync(PENDING_FILE, 'utf8')); } catch(e) { return []; }
+}
+function setPending(id, on) {
+    const list = pendingList().filter(other => other !== id);
+    if (on) list.push(id);
+    fs.mkdirSync(path.dirname(PENDING_FILE), { recursive: true });
+    fs.writeFileSync(PENDING_FILE, JSON.stringify(list));
+}
 
 function run(cmd, args, cwd, timeout = 60000) {
     return new Promise((resolve, reject) => {
@@ -37,7 +52,7 @@ function listRepos() {
 }
 
 async function describeRepo({ id, name, dir }) {
-    const info = { id, name };
+    const info = { id, name, pending: pendingList().includes(id) };
     try {
         info.branch = await git(dir, 'rev-parse', '--abbrev-ref', 'HEAD');
         const [hash, date, subject] = (await git(dir, 'log', '-1', '--format=%h%x00%cI%x00%s')).split('\0');
@@ -72,27 +87,36 @@ async function updateRepo(repo) {
     // Fast-forward only: never creates merge commits or leaves conflicts behind
     await git(dir, 'merge', '--ff-only', '@{u}');
     const to = await git(dir, 'rev-parse', 'HEAD');
-    if (from === to) return { updated: false, files: [], restartRequired: false };
+    if (from === to && !info.pending) return { updated: false };
 
+    setPending(repo.id, true);
     const files = (await git(dir, 'diff', '--name-only', from, to)).split('\n').filter(Boolean);
-    // Static assets are served straight from disk; anything else needs a restart
-    const restartRequired = files.some(f => !/(^|\/)(www|public|docs)\//.test(f) && !f.endsWith('.md'));
-    // Global so that reloading this plugin does not forget it
-    if (restartRequired) global._RESTART_PENDING = true;
-
-    const result = { updated: true, from: from.slice(0, 7), to: to.slice(0, 7), files, restartRequired };
-
-    if (files.some(f => f === 'package.json' || f === 'package-lock.json')) {
+    const result = { updated: true, from: from.slice(0, 7), to: to.slice(0, 7), files, steps: [] };
+    const step = async (label, args) => {
         try {
-            await run('npm', ['install', '--no-save', '--no-audit', '--no-fund'], dir, 300000);
-            result.dependencies = 'installed';
+            await run('npm', args, dir, 300000);
+            result.steps.push(label);
         } catch(e) {
             // The code is already updated, so report this instead of failing the whole request
-            result.dependencies = 'failed';
-            result.dependencyError = e.message;
-            console.error('Dependency install failed:', e.message);
+            result.failed = { step: label, error: e.message };
+            console.error(`[updates] ${label} failed for "${repo.id}":`, e.message);
         }
+        return !result.failed;
+    };
+
+    // Without its own package.json, npm would act on a parent folder's
+    const manifest = path.join(dir, 'package.json');
+    if (fs.existsSync(manifest)) {
+        // --no-save: a rewritten lock file would block the next update
+        if (!await step('install', ['install', '--no-save', '--no-audit', '--no-fund'])) return result;
+        const { scripts } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+        if (scripts?.migrate && !await step('migrate', ['run', 'migrate'])) return result;
     }
+    setPending(repo.id, false);
+
+    // Global so that reloading this plugin does not forget it
+    global._RESTART_PENDING = true;
+    result.restarting = isSupervised();
     return result;
 }
 
@@ -120,6 +144,8 @@ module.exports = function(basePath, app) {
         res.json(await Promise.all(listRepos().map(describeRepo)));
     });
 
+    const restart = () => setTimeout(() => process.exit(0), 500);
+
     // Runs one git operation at a time against a known repository
     function repoAction(label, action) {
         return async (req, res) => {
@@ -127,15 +153,18 @@ module.exports = function(basePath, app) {
             if (!repo) return res.status(404).json({ error: 'Repository not found' });
             if (busy) return res.status(409).json({ error: 'Another operation is already running' });
             busy = true;
+            let restarting = false;
             try {
                 const result = await action(repo);
                 console.log(`[updates] ${label} "${repo.id}" by ${req.user.username}: ${JSON.stringify({ from: result.from, to: result.to })}`);
                 res.json({ ...result, repo: await describeRepo(repo) });
+                restarting = Boolean(result.restarting);
+                if (restarting) restart();
             } catch(e) {
                 console.error(`[updates] ${label} "${repo.id}" failed:`, e.message);
                 res.status(400).json({ error: e.message });
             } finally {
-                busy = false;
+                busy = restarting; // nothing else may start before the restart
             }
         };
     }
@@ -154,7 +183,7 @@ module.exports = function(basePath, app) {
         }
         console.log(`[updates] Restart requested by ${req.user.username}`);
         res.json({ message: 'Server is restarting' });
-        setTimeout(() => process.exit(0), 300);
+        restart();
     });
 
     return { busy: () => busy };

@@ -45,8 +45,8 @@ function resultNode(res) {
     if (res.error) return h('div', { class: 'notice bad' }, res.error);
     if (!res.updated) return h('div', { class: 'notice ok' }, 'Already up to date.');
     return h('div', null, block(`Updated ${res.from} → ${res.to}`, res.files),
-        res.dependencies === 'failed' ? h('div', { class: 'notice bad' }, 'Code updated, but npm install failed. Fix this before restarting. ' + res.dependencyError)
-            : res.dependencies ? h('p', { class: 'muted' }, 'Dependencies installed.') : null);
+        res.steps.length ? h('p', { class: 'muted' }, 'Completed: ' + res.steps.join(', ')) : null,
+        res.failed ? h('div', { class: 'notice bad' }, `Code updated, but ${res.failed.step} failed, so the server was not restarted. Fix it and retry. ${res.failed.error}`) : null);
 }
 
 const repoCard = (r, i) => h('div', { class: 'card' },
@@ -54,7 +54,7 @@ const repoCard = (r, i) => h('div', { class: 'card' },
         identity(icon(r.id === '_platform' ? 'hdd-stack' : 'box-seam'), r.name,
             r.error || `${r.branch}${r.upstream ? ' → ' + r.upstream : ''} · ${r.remoteUrl || 'no remote'}`),
         h('div', { class: 'row' }, status_(r), h('button', { type: 'button', class: 'btn primary small', 'data-update': i,
-            disabled: working || !r.behind || Boolean(r.ahead) || Boolean(r.changes?.length) }, icon('arrow-down-circle'), 'Update'))),
+            disabled: working || (!r.behind && !r.pending) || Boolean(r.ahead) || Boolean(r.changes?.length) }, icon('arrow-down-circle'), r.pending && !r.behind ? 'Retry' : 'Update'))),
     r.commit ? h('div', null, h('code', null, r.commit.hash), ' ' + r.commit.subject, h('span', { class: 'muted' }, ` (${new Date(r.commit.date).toLocaleDateString()})`)) : null,
     r.changes?.length ? [h('div', { class: 'notice bad' }, 'Local changes block updating. Commit, stash or discard them first.'), block('Changed files', r.changes)] : null,
     r.incoming?.length ? block('Incoming commits', r.incoming) : null,
@@ -93,11 +93,14 @@ $('repos').addEventListener('click', async e => {
     const btn = e.target.closest('[data-update]');
     if (!btn) return;
     const repo = repos[btn.dataset.update];
-    if (!await ask(`Update ${repo.name}?`, `It moves to the latest ${repo.upstream}.`, 'Update')) return;
+    if (!await ask(`Update ${repo.name}?`, `It moves to the latest ${repo.upstream}, installs dependencies, runs migrations and restarts the server. Requests in progress will be dropped.`, 'Update')) return;
     showError();
     setWorking(true);
+    const oldBoot = status.bootId;
+    notice('Updating… this can take a few minutes.');
     try { results[repo.id] = await request('POST', `/api/updateManage/repos/${encodeURIComponent(repo.id)}/update`); }
     catch(err) { results[repo.id] = { error: err.message }; }
+    if (results[repo.id].restarting) return waitForRestart(oldBoot);
     await load().catch(err => showError(err.message));
     setWorking(false);
 });
@@ -113,6 +116,10 @@ $('restart-btn').addEventListener('click', async () => {
         showError(e.message);
         return setWorking(false);
     }
+    await waitForRestart(oldBoot);
+});
+
+async function waitForRestart(oldBoot) {
     notice('Restarting…');
     for (let i = 0; i < 60; i++) {
         await new Promise(r => setTimeout(r, 1000));
@@ -127,6 +134,6 @@ $('restart-btn').addEventListener('click', async () => {
     }
     showError('The server did not come back within 60 seconds. Check the terminal or the files in logs/.');
     notice('');
-});
+}
 
 load().catch(e => { $('repos').replaceChildren(); showError(e.message); });

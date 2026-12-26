@@ -1,6 +1,6 @@
 {
     "name": "Updates",
-    "description": "Pull the latest code from Git and restart the server",
+    "description": "Pull the latest code, install, migrate and restart",
     "icon": "🔄",
     "color": "blue",
     "group": "System",

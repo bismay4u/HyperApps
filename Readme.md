@@ -19,6 +19,10 @@ HyperApps redefines application platforms for the AI era. Where AI designs, asse
 
 A plugin in `plugins/` cannot take the name of a core plugin.
 
+# Updates
+
+Setup > Updates does it in one click: pull (fast-forward only), `npm install`, migrate, restart. To run migrations, a repository (the platform or a plugin) adds a `"migrate"` script to its `package.json`; it must be safe to run again. If install or migrate fails, the server is not restarted and the button offers a retry. Restart needs `npm start` or PM2.
+
 # Marketplace
 
 Setup > Marketplace shares plugins between installations.
